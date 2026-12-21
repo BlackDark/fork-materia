@@ -1,7 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "release-type": "go",
-  "last-release-sha": "2820a01d00124e9c9d3828d72596194cbd43d95f",
   "versioning": "prerelease",
   "prerelease-type": "fork.1",
   "prerelease": true,
