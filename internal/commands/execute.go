@@ -15,6 +15,8 @@ import (
 	"primamateria.systems/materia/pkg/plan"
 )
 
+var ErrRolledBack = errors.New("update rolled back")
+
 func executeAndSave(ctx context.Context, m *materia.Materia, p *plan.Plan) (materia.ExecutionReport, error) {
 	rep, err := m.Execute(ctx, p)
 	if serr := m.SaveExecution(ctx, p, rep); serr != nil {
@@ -102,16 +104,24 @@ func UpdateCmd(ctx context.Context, k *koanf.Koanf, quiet bool) error {
 		fmt.Println(aplan.Pretty())
 		fmt.Println("Executing plan")
 	}
+	return executeUpdate(ctx, m, aplan, quiet)
+}
+
+func executeUpdate(ctx context.Context, m *materia.Materia, aplan *plan.Plan, quiet bool) error {
 	// From this point on we log or concatenate errors
 	finalPlan, report, exErr := RunExecute(ctx, m, aplan)
 	if exErr != nil {
 		log.Warnf("Execution: %v/%v steps completed", report.StepsCompleted, report.TotalSteps)
 	}
 	// may want to compare plan values in the future and not just that its the same pointer
-	if !quiet && finalPlan != aplan {
+	rolledBack := finalPlan != aplan
+	if !quiet && rolledBack {
 		fmt.Printf("Rollback plan:\n%v", finalPlan.Pretty())
 	}
 	saveErr := m.SavePlan(ctx, finalPlan)
+	if exErr == nil && rolledBack {
+		exErr = fmt.Errorf("%w: %v/%v rollback steps completed", ErrRolledBack, report.StepsCompleted, report.TotalSteps)
+	}
 	return errors.Join(exErr, saveErr)
 }
 
