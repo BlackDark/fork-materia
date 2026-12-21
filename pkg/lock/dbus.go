@@ -90,16 +90,19 @@ func (l *DbusLock) LockOrWait(ctx context.Context) error {
 	default:
 		return fmt.Errorf("unexpected dbus response when locking: %v", reply)
 	}
-	lctx, cancelFunc := context.WithTimeoutCause(ctx, time.Duration(l.timeout)*time.Second, ErrLockTimeout)
-	defer cancelFunc()
+	if l.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, time.Duration(l.timeout)*time.Second, ErrLockTimeout)
+		defer cancel()
+	}
 	for {
 		select {
-		case <-lctx.Done():
+		case <-ctx.Done():
 			_, err := l.conn.ReleaseName(MateriaBusName) // otherwise dbus will still give us the name
 			if err != nil {
 				log.Warnf("failed to release queued name on cancel: %v", err)
 			}
-			return ctx.Err()
+			return context.Cause(ctx)
 		case sig, ok := <-signals:
 			if !ok {
 				return errors.New("dbus lock signal channel closed during read")

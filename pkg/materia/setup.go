@@ -132,7 +132,13 @@ func SetupDirectories(c *MateriaConfig) error {
 	}
 	err = os.MkdirAll(c.RunDir, 0o755)
 	if err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("error creating run dir: %W", err)
+		return fmt.Errorf("error creating run dir: %w", err)
+	}
+	if c.LockConfig.LockDir != "" && (c.LockConfig.Type == "" || c.LockConfig.Type == "file") {
+		err = os.MkdirAll(c.LockConfig.LockDir, 0o755)
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("error creating lock dir: %w", err)
+		}
 	}
 	return nil
 }

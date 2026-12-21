@@ -35,8 +35,6 @@ type MateriaConfig struct {
 	RunDir           string                      `toml:"run_dir"`
 	NoSync           bool                        `toml:"nosync"`
 	SourceSubpath    string                      `toml:"source_subpath"`
-	Lock             string                      `toml:"lock"`
-	LockTimeout      int                         `toml:"lock_timeout"`
 	LockConfig       LockConfig                  `toml:"lock"`
 	AppMode          bool                        `toml:"appmode"`
 	Rootless         bool                        `toml:"rootless"`
@@ -79,7 +77,9 @@ func NewConfig(k *koanf.Koanf) (*MateriaConfig, error) {
 	c.SourceSubpath = k.String("source_subpath")
 	c.AppMode = k.Bool("appmode")
 
-	lc := LockConfig{}
+	// start from the defaults so a partial lock table only overrides what it sets
+	lc := c.LockConfig
+	lc.LockDir = ""
 	lockVal := k.Get("lock")
 	switch lockVal.(type) {
 	case string:
@@ -97,6 +97,8 @@ func NewConfig(k *koanf.Koanf) (*MateriaConfig, error) {
 	default:
 		return nil, fmt.Errorf("invalid lock config type: %v", lockVal)
 	}
+	lc.LockDir = cmp.Or(lc.LockDir, c.RunDir)
+	c.LockConfig = lc
 
 	c.Attributes = k.String("attributes")
 	if k.Exists("age") || c.Attributes == "age" {
@@ -223,6 +225,9 @@ func (c *MateriaConfig) Validate() error {
 	}
 	if err := c.ExecutorConfig.Validate(); err != nil {
 		return fmt.Errorf("invalid executor config: %w", err)
+	}
+	if err := c.LockConfig.Validate(); err != nil {
+		return fmt.Errorf("invalid lock config: %w", err)
 	}
 	if err := c.RollbackConfig.Validate(); err != nil {
 		return fmt.Errorf("invalid rollback config: %w", err)

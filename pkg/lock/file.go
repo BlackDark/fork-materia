@@ -15,13 +15,13 @@ type FileLock struct {
 
 func (f *FileLock) Lock() error {
 	ok, err := f.inner.TryLock()
-	if ok {
-		return nil
+	if err != nil {
+		return err
 	}
 	if !ok {
 		return ErrLockInUse
 	}
-	return err
+	return nil
 }
 
 func (f *FileLock) LockOrWait(ctx context.Context) error {
