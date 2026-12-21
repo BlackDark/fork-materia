@@ -9,6 +9,7 @@ import (
 	"primamateria.systems/materia/pkg/facts"
 	"primamateria.systems/materia/pkg/manifests"
 	"primamateria.systems/materia/pkg/materia"
+	"primamateria.systems/materia/pkg/plan"
 )
 
 type ValidationSetup struct {
@@ -27,12 +28,7 @@ func ValidateComponentCmd(ctx context.Context, k *koanf.Koanf, cfg ValidationSet
 			log.Warnf("error closing materia: %v", err)
 		}
 	}()
-	snap, err := facts.Collect(ctx, &ValidationCollector{cfg, m.Manifest})
-	if err != nil {
-		return err
-	}
-
-	plan, err := m.Plan(ctx, snap)
+	plan, err := runValidation(ctx, m, cfg)
 	if err != nil {
 		return err
 	}
@@ -41,6 +37,34 @@ func ValidateComponentCmd(ctx context.Context, k *koanf.Koanf, cfg ValidationSet
 	}
 	fmt.Println("OK")
 	return nil
+}
+
+// runValidation plans a fresh installation on the host
+func runValidation(ctx context.Context, m *materia.Materia, cfg ValidationSetup) (*plan.Plan, error) {
+	if err := RunSync(ctx, m, nil); err != nil {
+		return nil, err
+	}
+	if len(cfg.Roles) == 0 {
+		roles, err := materia.GetRoles(ctx, m.Config, m.Manifest, cfg.Hostname)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Roles = roles
+	}
+	if cfg.Component == "" {
+		assigned, err := materia.GetAssignedComponents(m.Manifest, cfg.Hostname, cfg.Roles)
+		if err != nil {
+			return nil, err
+		}
+		if len(assigned) == 0 {
+			return nil, fmt.Errorf("no components assigned to host %q with roles %q", cfg.Hostname, cfg.Roles)
+		}
+	}
+	snap, err := facts.Collect(ctx, &ValidationCollector{cfg, m.Manifest})
+	if err != nil {
+		return nil, err
+	}
+	return m.Plan(ctx, snap)
 }
 
 // Returns a predetermined MateriaFacts instead of fetching them
