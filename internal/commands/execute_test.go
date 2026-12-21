@@ -30,6 +30,8 @@ func newTestMateria(t *testing.T, hm *mocks.MockHostManager, sm *mocks.MockSourc
 	cfg.SourceDir = filepath.Join(tmp, "source")
 	cfg.OutputDir = filepath.Join(tmp, "output")
 	cfg.RemoteDir = filepath.Join(tmp, "remote")
+	cfg.RunDir = filepath.Join(tmp, "run")
+	cfg.LockConfig.LockDir = tmp
 	cfg.RollbackConfig.Kind = "service"
 	cfg.ServicesConfig.Timeout = 10
 
@@ -41,6 +43,7 @@ func newTestMateria(t *testing.T, hm *mocks.MockHostManager, sm *mocks.MockSourc
 
 	m, err := materia.New(context.Background(), cfg, hm, sm)
 	require.NoError(t, err)
+	require.NoError(t, m.Sync(context.Background(), nil, true))
 	return m
 }
 
