@@ -16,6 +16,20 @@ Best effort list of major changes and bugfixes
 
 ## Upcoming
 
+## [0.9.0](https://github.com/BlackDark/fork-materia/compare/v0.8.3...v0.9.0) (2026-12-21)
+
+
+### Features
+
+* **planner:** restart containers when referenced podman secrets change ([a2f066c](https://github.com/BlackDark/fork-materia/commit/a2f066ca5c5c9c9e43d7a4c785dc33967d1efe65))
+* **rollback:** add configurable grace_period for auto-restarting services ([63c63f6](https://github.com/BlackDark/fork-materia/commit/63c63f67c262134676354210d61f322ca738cff1))
+
+
+### Bug Fixes
+
+* **commands:** return non-zero exit code when materia update rolls back ([c4da558](https://github.com/BlackDark/fork-materia/commit/c4da5587f1b36a43ad9b55c1b3f3ca95299a3bf2))
+* **executor:** ignore enable/disable actions in final service check ([af3790c](https://github.com/BlackDark/fork-materia/commit/af3790ccffa206daa5d79271c57da8e1d7e45444))
+
 ## 0.8.3
 - release: release source tarballs now include correct version information
 
