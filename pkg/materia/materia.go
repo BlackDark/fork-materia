@@ -107,7 +107,7 @@ func New(ctx context.Context, c *MateriaConfig, hm HostManager, srcman SourceMan
 	e := executor.NewExecutor(ec, hm, sc.Timeout, c.RollbackConfig.GracePeriod)
 	p := planner.NewPlanner(pc, hm)
 	var l Locker
-	switch c.Lock {
+	switch c.LockConfig.Type {
 	case "dbus":
 		l, err = lock.NewDbusLocker(sc.DbusSocket, c.LockConfig.Timeout)
 		if err != nil {
@@ -122,7 +122,7 @@ func New(ctx context.Context, c *MateriaConfig, hm HostManager, srcman SourceMan
 	case "none":
 		l = nil
 	default:
-		return nil, fmt.Errorf("invalid lock setting: %v", c.Lock)
+		return nil, fmt.Errorf("invalid lock setting: %v", c.LockConfig.Type)
 	}
 	n, err := notify.NewNotifier(nc, "")
 	if err != nil {

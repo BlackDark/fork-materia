@@ -11,6 +11,18 @@ type LockConfig struct {
 	LockDir string `toml:"lock_dir" koanf:"lock_dir"`
 }
 
+func (lc LockConfig) Validate() error {
+	switch lc.Type {
+	case "", "file", "dbus", "none":
+	default:
+		return fmt.Errorf("invalid lock type: %v", lc.Type)
+	}
+	if lc.Timeout < 0 {
+		return fmt.Errorf("invalid lock timeout: %v", lc.Timeout)
+	}
+	return nil
+}
+
 func (lc LockConfig) String() string {
 	result := fmt.Sprintf("Type: %v\nTimeout: %v\n", lc.Type, lc.Timeout)
 	if lc.Type == "file" {
