@@ -299,6 +299,8 @@ func (m Sync_methods) Upgrade(ctx context.Context, c *varlink.Connection, revisi
 }
 
 // Plans and executes an update. Returns number of steps completed.
+// Call it with the "more" flag to also get the number of steps completed so far before each step.
+// Clients need to allow for long updates: varlinkctl gives up after 45 seconds unless told otherwise.
 type Update_methods struct{}
 
 func Update() Update_methods { return Update_methods{} }
@@ -449,6 +451,8 @@ func (s *VarlinkInterface) Sync(ctx context.Context, c VarlinkCall, revision_ *s
 }
 
 // Plans and executes an update. Returns number of steps completed.
+// Call it with the "more" flag to also get the number of steps completed so far before each step.
+// Clients need to allow for long updates: varlinkctl gives up after 45 seconds unless told otherwise.
 func (s *VarlinkInterface) Update(ctx context.Context, c VarlinkCall) error {
 	return c.ReplyMethodNotImplemented(ctx, "systems.primamateria.materia.Update")
 }
@@ -514,6 +518,8 @@ method Plan() -> (plan: string, len: int)
 method Sync(revision: ?string) -> ()
 
 # Plans and executes an update. Returns number of steps completed.
+# Call it with the "more" flag to also get the number of steps completed so far before each step.
+# Clients need to allow for long updates: varlinkctl gives up after 45 seconds unless told otherwise.
 method Update() -> (steps: int)
 
 error SyncFailed(message: string)

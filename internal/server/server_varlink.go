@@ -109,12 +109,32 @@ func (s *VarlinkServer) Sync(ctx context.Context, c varlinkapi.VarlinkCall, revi
 
 func (s *VarlinkServer) Update(ctx context.Context, c varlinkapi.VarlinkCall) error {
 	log.Info("running update on request")
+	var progress func(int)
+	if c.WantsMore() {
+		progress = streamProgress(ctx, c)
+	}
 	// srv.update already uses runner
-	steps, total, err := s.srv.update(ctx, nil)
+	steps, total, err := s.srv.update(ctx, nil, progress)
 	if err != nil {
 		return c.ReplyUpdateFailed(ctx, err.Error(), steps, total)
 	}
 	return c.ReplyUpdate(ctx, steps)
+}
+
+// streamProgress returns a function that sends the number of completed steps as an intermediate reply
+func streamProgress(ctx context.Context, c varlinkapi.VarlinkCall) func(done int) {
+	c.Continues = true
+	gone := false
+	return func(done int) {
+		if gone {
+			return
+		}
+		if err := c.ReplyUpdate(ctx, int64(done)); err != nil {
+			// the update carries on without the client
+			log.Warnf("no longer reporting update progress: %v", err)
+			gone = true
+		}
+	}
 }
 
 func NewVarlinkServer(ctx context.Context, srv *Server, version string) (*varlink.Service, error) {

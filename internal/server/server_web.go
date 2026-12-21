@@ -37,7 +37,7 @@ func (s *Server) updateHookHandler(ctx context.Context) func(w http.ResponseWrit
 		}
 		w.WriteHeader(http.StatusAccepted)
 		go func() {
-			_, _, err := s.update(ctx, opts)
+			_, _, err := s.update(ctx, opts, nil)
 			if err != nil {
 				if nerr := s.notifyOnFailure(ctx, "update failed", err); nerr != nil {
 					s.cancel(nerr)

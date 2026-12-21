@@ -15,6 +15,8 @@ method Plan() -> (plan: string, len: int)
 method Sync(revision: ?string) -> ()
 
 # Plans and executes an update. Returns number of steps completed.
+# Call it with the "more" flag to also get the number of steps completed so far before each step.
+# Clients need to allow for long updates: varlinkctl gives up after 45 seconds unless told otherwise.
 method Update() -> (steps: int)
 
 error SyncFailed(message: string)
