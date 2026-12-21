@@ -333,7 +333,7 @@ func TestExecute_RemovedServiceWithDisable(t *testing.T) {
 
 	hm.EXPECT().ApplyService(ctx, "demo-job.timer", services.ServiceStop, 0).Return(nil)
 	hm.EXPECT().RemoveResource(timerRes).Return(nil)
-	hm.EXPECT().RemoveUnit(ctx, "demo-job.timer").Return(nil)
+	hm.EXPECT().RemoveCombinedUnit(ctx, timerRes).Return(nil)
 	hm.EXPECT().ApplyService(ctx, "", services.ServiceReloadUnits, 0).Return(nil)
 	hm.EXPECT().ApplyService(ctx, "demo-job.timer", services.ServiceDisable, 0).Return(nil)
 	hm.EXPECT().GetService(ctx, "demo-job.timer").Return(nil, services.ErrServiceNotFound)
