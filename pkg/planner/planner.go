@@ -226,7 +226,11 @@ func (p *Planner) PlanUpdatedComponent(ctx context.Context, currentTree *Compone
 
 		}
 	}
-	triggeredActions, err := generateComponentServiceTriggers(currentTree.Source)
+	var secretNamer func(string) string
+	if sn, ok := p.Host.(interface{ SecretName(string) string }); ok {
+		secretNamer = sn.SecretName
+	}
+	triggeredActions, err := generateComponentServiceTriggersWithSecretNamer(currentTree.Source, secretNamer)
 	if err != nil {
 		return nil, fmt.Errorf("can't generate component service triggers for %v: %w", currentTree.Name, err)
 	}
@@ -604,6 +608,10 @@ func getLiveServiceFromManifest(ctx context.Context, mgr HostStateManager, sm ma
 }
 
 func generateComponentServiceTriggers(newComponent *components.Component) (map[string][]actions.Action, error) {
+	return generateComponentServiceTriggersWithSecretNamer(newComponent, nil)
+}
+
+func generateComponentServiceTriggersWithSecretNamer(newComponent *components.Component, secretNamer func(string) string) (map[string][]actions.Action, error) {
 	triggeredActions := make(map[string][]actions.Action)
 	for _, sm := range newComponent.ServiceManifests.List() {
 		if !sm.CanTrigger() {
@@ -627,24 +635,79 @@ func generateComponentServiceTriggers(newComponent *components.Component) (map[s
 	if newComponent.Config.GetNoRestart() {
 		return triggeredActions, nil
 	}
-	for _, res := range newComponent.Resources.List() {
-		if _, ok := triggeredActions[res.Path]; ok {
-			// resource already has manual triggers, don't add auto created ones
+	manualTriggers := make(map[string]struct{}, len(triggeredActions))
+	for k := range triggeredActions {
+		manualTriggers[k] = struct{}{}
+	}
+	// Map both raw and host-prefixed Podman secret names back to the component's resource path.
+	secretByQuadletName := make(map[string]string)
+	for _, r := range newComponent.Resources.List() {
+		if r.Kind != components.ResourceTypePodmanSecret {
 			continue
 		}
-		if res.Kind == components.ResourceTypeContainer || res.Kind == components.ResourceTypePod {
-			resAct, err := resourceActionWithMetadata(res, newComponent, actions.ActionRestart)
+		secretByQuadletName[r.Path] = r.Path
+		if secretNamer != nil {
+			secretByQuadletName[secretNamer(r.Path)] = r.Path
+		}
+	}
+	for _, res := range newComponent.Resources.List() {
+		if res.Kind != components.ResourceTypeContainer && res.Kind != components.ResourceTypePod {
+			continue
+		}
+		var targets []string
+		if _, ok := manualTriggers[res.Path]; !ok {
+			targets = append(targets, res.Path)
+		}
+		if res.Kind == components.ResourceTypeContainer && res.Content != "" {
+			secretNames, err := containerSecretNames(res.Content)
 			if err != nil {
 				return nil, err
 			}
-			if sm, err := newComponent.ServiceManifests.Get(res.Service()); err == nil {
-				resAct = applyServiceManifestAction(resAct, sm)
+			for _, quadletSecret := range secretNames {
+				secretPath, ok := secretByQuadletName[quadletSecret]
+				if !ok {
+					continue
+				}
+				if _, ok := manualTriggers[secretPath]; ok {
+					continue
+				}
+				if !slices.Contains(targets, secretPath) {
+					targets = append(targets, secretPath)
+				}
 			}
-			triggeredActions[res.Path] = append(triggeredActions[res.Path], resAct)
+		}
+		if len(targets) == 0 {
+			continue
+		}
+		resAct, err := resourceActionWithMetadata(res, newComponent, actions.ActionRestart)
+		if err != nil {
+			return nil, err
+		}
+		if sm, err := newComponent.ServiceManifests.Get(res.Service()); err == nil {
+			resAct = applyServiceManifestAction(resAct, sm)
+		}
+		for _, target := range targets {
+			triggeredActions[target] = append(triggeredActions[target], resAct)
 		}
 	}
 
 	return triggeredActions, nil
+}
+
+func containerSecretNames(content string) ([]string, error) {
+	unitfile := parser.NewUnitFile()
+	if err := unitfile.Parse(content); err != nil {
+		return nil, fmt.Errorf("error parsing container quadlet: %w", err)
+	}
+	var names []string
+	for _, spec := range unitfile.LookupAll("Container", "Secret") {
+		name, _, _ := strings.Cut(strings.TrimSpace(spec), ",")
+		name = strings.TrimSpace(name)
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 func isOneshotAction(a actions.Action) bool {
