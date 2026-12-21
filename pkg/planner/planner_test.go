@@ -1760,3 +1760,111 @@ func mustComponent(name string) *components.Component {
 	comp, _ := components.NewComponent(name)
 	return comp
 }
+
+func Test_PlanUpdatedComponent_PodmanSecretTriggersRestart(t *testing.T) {
+	ctx := context.Background()
+	containerContent := "[Container]\nImage=docker.io/library/alpine:latest\nSecret=db_pass,type=env,target=DB_PASS\n"
+
+	makeComp := func(state components.ComponentLifecycle, secretValue string) *components.Component {
+		return &components.Component{
+			Name:  "hello",
+			State: state,
+			Resources: newResSet(
+				components.Resource{
+					Path:    "hello.container",
+					Parent:  "hello",
+					Kind:    components.ResourceTypeContainer,
+					Content: containerContent,
+				},
+				components.Resource{
+					Path:    "db_pass",
+					Parent:  "hello",
+					Kind:    components.ResourceTypePodmanSecret,
+					Content: secretValue,
+				},
+			),
+			ServiceManifests: newServManSet(manifests.ServiceManifest{
+				Service: "hello.container",
+			}),
+		}
+	}
+
+	t.Run("auto-restarts container referencing updated secret", func(t *testing.T) {
+		hm := mocks.NewMockHostManager(t)
+		hm.EXPECT().SecretName("db_pass").Return("materia-db_pass")
+		hm.EXPECT().GetService(ctx, "hello.service").Return(&services.Service{
+			Name:  "hello.service",
+			State: services.StateActive,
+		}, nil)
+
+		hostComp := makeComp(components.StateMayNeedUpdate, "old-secret")
+		sourceComp := makeComp(components.StateFresh, "new-secret")
+		prefixedContainer := "[Container]\nImage=example.com/hello:latest\nSecret=materia-db_pass,type=env,target=DB_PASS\n"
+		hostRes, _ := hostComp.Resources.Get("hello.container")
+		hostRes.Content = prefixedContainer
+		hostComp.Resources.Set(hostRes)
+		sourceRes, _ := sourceComp.Resources.Get("hello.container")
+		sourceRes.Content = prefixedContainer
+		sourceComp.Resources.Set(sourceRes)
+
+		p := NewPlanner(PlannerConfig{}, hm)
+		steps, err := p.PlanUpdatedComponent(ctx, &ComponentTree{
+			Name:   "hello",
+			Host:   hostComp,
+			Source: sourceComp,
+		})
+		assert.NoError(t, err)
+
+		var hasSecretUpdate, hasContainerRestart bool
+		for _, s := range steps {
+			if s.Todo == actions.ActionUpdate && s.Target.Kind == components.ResourceTypePodmanSecret && s.Target.Path == "db_pass" {
+				hasSecretUpdate = true
+			}
+			if s.Todo == actions.ActionRestart && s.Target.Path == "hello.container" {
+				hasContainerRestart = true
+			}
+		}
+		assert.True(t, hasSecretUpdate, "expected Update PodmanSecret db_pass in %v", steps)
+		assert.True(t, hasContainerRestart, "expected Restart hello.container in %v", steps)
+	})
+
+	t.Run("explicit RestartedBy secret restarts configured service", func(t *testing.T) {
+		hm := mocks.NewMockHostManager(t)
+		hm.EXPECT().SecretName("db_pass").Return("materia-db_pass")
+		hm.EXPECT().GetService(ctx, "worker.service").Return(&services.Service{
+			Name:  "worker.service",
+			State: services.StateActive,
+		}, nil)
+		hm.EXPECT().GetService(ctx, "hello.service").Return(&services.Service{
+			Name:  "hello.service",
+			State: services.StateActive,
+		}, nil)
+
+		hostComp := makeComp(components.StateMayNeedUpdate, "old-secret")
+		sourceComp := makeComp(components.StateFresh, "new-secret")
+		sourceComp.ServiceManifests.Add(manifests.ServiceManifest{
+			Service:     "worker.service",
+			RestartedBy: []string{"db_pass"},
+		})
+
+		p := NewPlanner(PlannerConfig{}, hm)
+		steps, err := p.PlanUpdatedComponent(ctx, &ComponentTree{
+			Name:   "hello",
+			Host:   hostComp,
+			Source: sourceComp,
+		})
+		assert.NoError(t, err)
+
+		var hasWorkerRestart, hasContainerRestart bool
+		for _, s := range steps {
+			if s.Todo == actions.ActionRestart && s.Target.Path == "worker.service" {
+				hasWorkerRestart = true
+			}
+			if s.Todo == actions.ActionRestart && s.Target.Path == "hello.container" {
+				hasContainerRestart = true
+			}
+		}
+		assert.True(t, hasWorkerRestart, "expected Restart worker.service in %v", steps)
+		assert.False(t, hasContainerRestart, "manual trigger on db_pass should suppress auto-trigger")
+	})
+}
