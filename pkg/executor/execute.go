@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"charm.land/log/v2"
 	"primamateria.systems/materia/pkg/actions"
@@ -30,15 +31,18 @@ type serviceComparison struct {
 
 type Executor struct {
 	ExecutorConfig
-	host           Host
-	defaultTimeout int
+	host                 Host
+	defaultTimeout       int
+	gracePeriod          time.Duration
+	recoveryPollInterval time.Duration
 }
 
-func NewExecutor(conf ExecutorConfig, host Host, timeout int) *Executor {
+func NewExecutor(conf ExecutorConfig, host Host, timeout int, gracePeriod int) *Executor {
 	return &Executor{
-		conf,
-		host,
-		timeout,
+		ExecutorConfig: conf,
+		host:           host,
+		defaultTimeout: timeout,
+		gracePeriod:    time.Duration(gracePeriod) * time.Second,
 	}
 }
 
@@ -132,6 +136,14 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 				finalState.finalServices[serv] = state
 				finalState.mu.Unlock()
 				return
+			}
+			if errors.Is(err, services.ErrStateChangeFailed) && state == services.StateActive && e.gracePeriod > 0 {
+				if recErr := waitForRecovery(ctx, e.host, serv, e.gracePeriod, e.recoveryPollInterval); recErr == nil {
+					finalState.mu.Lock()
+					finalState.finalServices[serv] = state
+					finalState.mu.Unlock()
+					return
+				}
 			}
 			if !errors.Is(err, services.ErrOperationTimedOut) {
 				log.Warnf("Error waiting for final service %v check: %v", serv, err)

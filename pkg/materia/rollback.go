@@ -7,7 +7,8 @@ import (
 )
 
 type RollbackConfig struct {
-	Kind string `koanf:"kind" toml:"kind"`
+	Kind        string `koanf:"kind" toml:"kind"`
+	GracePeriod int    `koanf:"grace_period" toml:"grace_period"`
 }
 
 func NewRollbackConfig(k *koanf.Koanf) (RollbackConfig, error) {
@@ -22,12 +23,19 @@ func (c RollbackConfig) Validate() error {
 	if c.Kind != "service" && c.Kind != "" {
 		return fmt.Errorf("invalid rollback type: %v", c.Kind)
 	}
+	if c.GracePeriod < 0 {
+		return fmt.Errorf("invalid rollback grace_period: %v", c.GracePeriod)
+	}
 	return nil
 }
 
 func (c RollbackConfig) String() string {
 	if c.Kind != "" {
-		return fmt.Sprintf("Rollback mode: %v\n", c.Kind)
+		res := fmt.Sprintf("Rollback mode: %v\n", c.Kind)
+		if c.GracePeriod > 0 {
+			res += fmt.Sprintf("Rollback grace period: %vs\n", c.GracePeriod)
+		}
+		return res
 	}
 	return "Rollback mode: None\n"
 }

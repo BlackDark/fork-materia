@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"charm.land/log/v2"
 	"primamateria.systems/materia/pkg/actions"
@@ -49,7 +50,48 @@ func getServiceType(a actions.Action) (services.ServiceAction, error) {
 	}
 }
 
-func modifyService(ctx context.Context, sm ServiceManager, command actions.Action, timeout int) error {
+func waitForRecovery(ctx context.Context, sm ServiceManager, name string, gracePeriod, pollInterval time.Duration) error {
+	if gracePeriod <= 0 {
+		return services.ErrStateChangeFailed
+	}
+	serv, err := sm.GetService(ctx, name)
+	if err != nil {
+		return err
+	}
+	if serv.State == services.StateActive {
+		return nil
+	}
+	if !serv.HasAutoRestart() {
+		return services.ErrStateChangeFailed
+	}
+	if pollInterval <= 0 {
+		pollInterval = time.Second
+	}
+	log.Infof("service %v failed transiently with Restart=%v, waiting up to %v for recovery", name, serv.Restart, gracePeriod)
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	timer := time.NewTimer(gracePeriod)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return fmt.Errorf("%w: service %v did not recover within %v", services.ErrStateChangeFailed, name, gracePeriod)
+		case <-ticker.C:
+			serv, err := sm.GetService(ctx, name)
+			if err != nil {
+				return err
+			}
+			if serv.State == services.StateActive {
+				log.Infof("service %v recovered to active state", name)
+				return nil
+			}
+		}
+	}
+}
+
+func (e *Executor) modifyService(ctx context.Context, command actions.Action) error {
 	if err := command.Validate(); err != nil {
 		return err
 	}
@@ -57,6 +99,7 @@ func modifyService(ctx context.Context, sm ServiceManager, command actions.Actio
 	if !res.IsQuadlet() && (res.Kind != components.ResourceTypeUnit && res.Kind != components.ResourceTypeHost) {
 		return fmt.Errorf("tried to modify resource %v as a service", res)
 	}
+	timeout := e.defaultTimeout
 	if command.Metadata != nil && command.Metadata.ServiceTimeout != nil {
 		timeout = *command.Metadata.ServiceTimeout
 	}
@@ -69,9 +112,14 @@ func modifyService(ctx context.Context, sm ServiceManager, command actions.Actio
 	}
 	log.Debugf("%v service %v", cmd, res.Service())
 
-	err = sm.ApplyService(ctx, res.Service(), cmd, timeout)
+	err = e.host.ApplyService(ctx, res.Service(), cmd, timeout)
 	if err != nil {
 		if errors.Is(err, services.ErrStateChangeFailed) {
+			if (cmd == services.ServiceStart || cmd == services.ServiceRestart) && e.gracePeriod > 0 {
+				if recErr := waitForRecovery(ctx, e.host, res.Service(), e.gracePeriod, e.recoveryPollInterval); recErr == nil {
+					return nil
+				}
+			}
 			return &ServiceUnhealthyError{res.Service(), err}
 		}
 		return err
@@ -79,7 +127,7 @@ func modifyService(ctx context.Context, sm ServiceManager, command actions.Actio
 	return nil
 }
 
-func waitService(ctx context.Context, sm ServiceManager, command actions.Action, timeout int) error {
+func (e *Executor) waitService(ctx context.Context, command actions.Action) error {
 	if err := command.Validate(); err != nil {
 		return err
 	}
@@ -92,6 +140,7 @@ func waitService(ctx context.Context, sm ServiceManager, command actions.Action,
 		return fmt.Errorf("tried to wait on resource %v as a service", res)
 	}
 
+	timeout := e.defaultTimeout
 	if setTimeout, ok := command.GetServiceTimeout(); ok {
 		timeout = setTimeout
 	}
@@ -101,9 +150,15 @@ func waitService(ctx context.Context, sm ServiceManager, command actions.Action,
 	}
 	log.Debugf("service %v waiting for %v", res.Service(), endState)
 
-	err := sm.WaitUntilState(ctx, res.Service(), services.NewServiceState(endState), timeout)
+	desiredState := services.NewServiceState(endState)
+	err := e.host.WaitUntilState(ctx, res.Service(), desiredState, timeout)
 	if err != nil {
 		if errors.Is(err, services.ErrStateChangeFailed) {
+			if desiredState == services.StateActive && e.gracePeriod > 0 {
+				if recErr := waitForRecovery(ctx, e.host, res.Service(), e.gracePeriod, e.recoveryPollInterval); recErr == nil {
+					return nil
+				}
+			}
 			return &ServiceUnhealthyError{res.Service(), err}
 		}
 		return err

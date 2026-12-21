@@ -32,10 +32,15 @@ type Service struct {
 	State   ServiceState
 	Type    string
 	Enabled ServiceEnableState
+	Restart string
 }
 
 func (s Service) Started() bool {
 	return s.State == StateActive
+}
+
+func (s Service) HasAutoRestart() bool {
+	return s.Restart != "" && s.Restart != "no"
 }
 
 func (s *Service) fillFromProperties(props map[string]any) error {
@@ -178,6 +183,13 @@ func (s *ServiceManager) GetService(ctx context.Context, name string) (*Service,
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasSuffix(name, ".service") {
+		if svcProps, err := s.Conn.GetUnitTypePropertiesContext(ctx, name, "Service"); err == nil {
+			if restart, ok := svcProps["Restart"].(string); ok {
+				result.Restart = restart
+			}
+		}
+	}
 
 	return result, nil
 }
@@ -202,8 +214,7 @@ func (s *ServiceManager) WaitUntilState(ctx context.Context, name string, state 
 		return err
 	}
 
-	activeState := props["ActiveState"]
-	if activeState == state {
+	if rawState, ok := props["ActiveState"].(string); ok && NewServiceState(rawState) == state {
 		return nil
 	}
 	ticker := time.NewTicker(2 * time.Second)
