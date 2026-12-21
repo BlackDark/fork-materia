@@ -60,9 +60,14 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 		}
 
 		if v.Todo.IsServiceAction() && v.Target.Kind != components.ResourceTypeHost {
+			if v.Todo == actions.ActionEnable || v.Todo == actions.ActionDisable {
+				steps++
+				continue
+			}
 			if endState, ok := v.GetServiceUntilState(); ok {
 				// we know exact what state it should be in, don't bother guessing
 				expectedServices[v.Target.Service()] = services.ServiceState(endState)
+				steps++
 				continue
 			}
 			lastAction[v.Target.Service()] = v
@@ -75,7 +80,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	for k, v := range lastAction {
 		serv, err := e.host.GetService(ctx, k)
 		if err != nil {
-			if errors.Is(err, services.ErrServiceNotFound) && v.Todo == actions.ActionStop {
+			if errors.Is(err, services.ErrServiceNotFound) && (v.Todo == actions.ActionStop || v.Todo == actions.ActionDisable) {
 				// nothing to do if the service is fully gone
 				continue
 			}
@@ -107,33 +112,42 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	}
 	finalServices := make(services.ServicesSlice)
 	var servWG sync.WaitGroup
+	var mu sync.Mutex
 	badState := false
 	for _, v := range serviceDiffs {
 		serv := v.service
 		state := v.expected
+		timeout := v.timeout
 		servWG.Add(1)
-		go func(serv string, state services.ServiceState) {
+		go func(serv string, state services.ServiceState, timeout int) {
 			defer servWG.Done()
-			err := e.host.WaitUntilState(ctx, serv, state, v.timeout)
+			err := e.host.WaitUntilState(ctx, serv, state, timeout)
 			if err == nil {
+				mu.Lock()
 				finalServices[serv] = state
+				mu.Unlock()
 				return
 			}
 			if !errors.Is(err, services.ErrOperationTimedOut) {
 				log.Warnf("Error waiting for final service %v check: %v", serv, err)
 			}
-			badState = true
 			fserv, err := e.host.GetService(ctx, serv)
 			if err != nil {
 				if errors.Is(err, services.ErrServiceNotFound) && state == services.StateInactive {
 					// nothing to do if the service is fully gone
 					return
 				}
+				mu.Lock()
+				badState = true
 				finalServices[serv] = services.StateUnknown
+				mu.Unlock()
 				return
 			}
+			mu.Lock()
+			badState = true
 			finalServices[serv] = fserv.State
-		}(serv, state)
+			mu.Unlock()
+		}(serv, state, timeout)
 	}
 	servWG.Wait()
 	if badState {

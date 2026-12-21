@@ -7,6 +7,7 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"primamateria.systems/materia/pkg/actions"
 	"primamateria.systems/materia/pkg/components"
 	"primamateria.systems/materia/pkg/manifests"
@@ -307,3 +308,71 @@ func getDiffs(res1, res2 string) []diffmatchpatch.Diff {
 	dmp := diffmatchpatch.New()
 	return dmp.DiffMain(res1, res2, false)
 }
+
+func TestExecute_RemovedServiceWithDisable(t *testing.T) {
+	ctx := context.Background()
+	hm := mocks.NewMockHostManager(t)
+
+	timerRes := components.Resource{
+		Path:       "demo-job.timer",
+		HostObject: "demo-job.timer",
+		Parent:     "demo-job",
+		Kind:       components.ResourceTypeService,
+	}
+
+	p := plan.NewPlan()
+	for _, a := range []actions.Action{
+		{Todo: actions.ActionStop, Parent: "demo-job", Target: timerRes},
+		{Todo: actions.ActionRemove, Parent: "demo-job", Target: timerRes},
+		{Todo: actions.ActionReload, Parent: "root", Target: components.Resource{Kind: components.ResourceTypeHost}},
+		{Todo: actions.ActionDisable, Parent: "demo-job", Target: timerRes},
+	} {
+		require.NoError(t, p.Add(a))
+	}
+
+	hm.EXPECT().ApplyService(ctx, "demo-job.timer", services.ServiceStop, 0).Return(nil)
+	hm.EXPECT().RemoveResource(timerRes).Return(nil)
+	hm.EXPECT().RemoveUnit(ctx, "demo-job.timer").Return(nil)
+	hm.EXPECT().ApplyService(ctx, "", services.ServiceReloadUnits, 0).Return(nil)
+	hm.EXPECT().ApplyService(ctx, "demo-job.timer", services.ServiceDisable, 0).Return(nil)
+	hm.EXPECT().GetService(ctx, "demo-job.timer").Return(nil, services.ErrServiceNotFound)
+
+	e := &Executor{host: hm}
+	steps, err := e.Execute(ctx, p)
+	require.NoError(t, err)
+	assert.Equal(t, p.Size(), steps)
+}
+
+func TestExecute_StartAndEnableStillChecksActive(t *testing.T) {
+	ctx := context.Background()
+	hm := mocks.NewMockHostManager(t)
+
+	timerRes := components.Resource{
+		Path:       "demo-job.timer",
+		HostObject: "demo-job.timer",
+		Parent:     "demo-job",
+		Kind:       components.ResourceTypeService,
+	}
+
+	p := plan.NewPlan()
+	for _, a := range []actions.Action{
+		{Todo: actions.ActionStart, Parent: "demo-job", Target: timerRes},
+		{Todo: actions.ActionEnable, Parent: "demo-job", Target: timerRes},
+	} {
+		require.NoError(t, p.Add(a))
+	}
+
+	hm.EXPECT().ApplyService(ctx, "demo-job.timer", services.ServiceStart, 0).Return(nil)
+	hm.EXPECT().ApplyService(ctx, "demo-job.timer", services.ServiceEnable, 0).Return(nil)
+	hm.EXPECT().GetService(ctx, "demo-job.timer").Return(&services.Service{
+		Name:  "demo-job.timer",
+		State: services.StateActive,
+	}, nil)
+	hm.EXPECT().WaitUntilState(ctx, "demo-job.timer", services.StateActive, 0).Return(nil)
+
+	e := &Executor{host: hm}
+	steps, err := e.Execute(ctx, p)
+	require.NoError(t, err)
+	assert.Equal(t, p.Size(), steps)
+}
+
