@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"time"
 
@@ -82,7 +81,6 @@ func (c *MateriaCollector) Collect(ctx context.Context, accum *facts.Facts) (any
 		if err != nil {
 			return nil, fmt.Errorf("unable to get roles from manifest: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "FBLTHP[167]: facts.go:81: roles=%+v\n", roles)
 	}
 
 	res.Hostname = hostname
@@ -127,19 +125,16 @@ func (c *MateriaCollector) Collect(ctx context.Context, accum *facts.Facts) (any
 				}
 				var out executionOutput
 				if _, err := toml.Decode(string(data), &out); err != nil {
-					if _, ok := errors.AsType[toml.ParseError](err); ok {
-						// try the old `SavePlan` format
-						var oldOut oldPlanOutput
-						if _, err := toml.Decode(string(data), &oldOut); err != nil {
-							// Malformed modern output, return the error
-							return nil, err
-						}
-						log.Warnf("%v is in the old 0.7.X format saved plan format; deleting.", lastRunFile)
-						if err := c.OutputDir.Remove(ctx, lastRunFile); err != nil {
-							log.Warnf("unable to delete previous format file: %v", lastRunFile)
-						}
+					// try the old `SavePlan` format
+					var oldOut oldPlanOutput
+					if _, oerr := toml.Decode(string(data), &oldOut); oerr != nil {
+						// Malformed modern output, return the original error
+						return nil, err
 					}
-					return nil, err
+					log.Warnf("%v is in the old 0.7.X format saved plan format; deleting.", lastRunFile)
+					if err := c.OutputDir.Remove(ctx, lastRunFile); err != nil {
+						log.Warnf("unable to delete previous format file: %v", lastRunFile)
+					}
 				} else {
 					res.LastRevision = out.EndRevision
 					res.LastRun = out.Timestamp.UTC().Format(time.RFC3339)

@@ -27,53 +27,46 @@ func executeAndSave(ctx context.Context, m *materia.Materia, p *plan.Plan) (mate
 
 // RunExecute always returns the final plan executed (which may differ due to rollback), the final plans report, and any errors
 // Shared between cli and server
-func RunExecute(ctx context.Context, m *materia.Materia, aplan *plan.Plan) (*plan.Plan, materia.ExecutionReport, error) {
+func RunExecute(ctx context.Context, m *materia.Materia, aplan *plan.Plan) (finalPlan *plan.Plan, finalReport materia.ExecutionReport, err error) {
 	start := time.Now()
 	rolledBack := false
-	var finalReport materia.ExecutionReport
-	finalPlan := aplan.Steps()
-	report, err := executeAndSave(ctx, m, aplan)
+	finalPlan = aplan
 	defer func() {
 		m.SaveRun(materia.RunResult{
 			Start:      start,
 			End:        time.Now(),
-			Success:    finalReport.Error == nil,
+			Success:    err == nil,
 			RolledBack: rolledBack,
-			Plan:       finalPlan,
+			Plan:       finalPlan.Steps(),
 		})
 		if merr := m.SaveMetrics(ctx); merr != nil {
 			log.Warnf("unable to save metrics: %v", merr)
 		}
 	}()
-	if rErr, ok := errors.AsType[*materia.NeedRollbackTypeError](err); ok {
-		rolledBack = true
-		// Need to run rollback
-		err := m.Notifier.Notify(ctx, notify.NotifyRollback, fmt.Sprintf("Rollback initiated; Reason: %v", rErr))
-		if err != nil {
-			log.Warnf("rolling back but failed to send rollback notification: %v", err)
-		}
-		err = m.Source.Rollback(ctx)
-		if err != nil {
-			return aplan, report, fmt.Errorf("rollback failed: %w", err)
-		}
-		// pass nil facts to force a fresh facts gathering
-		rollbackPlan, err := RunPlan(ctx, m, nil)
-		if err != nil {
-			return aplan, report, fmt.Errorf("rollback plan generation failed: %w", err)
-		}
-		rollbackReport, err := executeAndSave(ctx, m, rollbackPlan)
-		if err != nil {
-			return rollbackPlan, rollbackReport, fmt.Errorf("rollback execution failed: %w", err)
-		}
-		finalReport = rollbackReport
-		finalPlan = rollbackPlan.Steps()
-		return rollbackPlan, rollbackReport, nil
+	finalReport, err = executeAndSave(ctx, m, aplan)
+	rErr, ok := errors.AsType[*materia.NeedRollbackTypeError](err)
+	if !ok {
+		return finalPlan, finalReport, err
 	}
+
+	rolledBack = true
+	if nerr := m.Notifier.Notify(ctx, notify.NotifyRollback, fmt.Sprintf("Rollback initiated; Reason: %v", rErr)); nerr != nil {
+		log.Warnf("rolling back but failed to send rollback notification: %v", nerr)
+	}
+	if err := m.Source.Rollback(ctx); err != nil {
+		return finalPlan, finalReport, fmt.Errorf("rollback failed: %w", err)
+	}
+	// pass nil facts to force a fresh facts gathering
+	rollbackPlan, err := RunPlan(ctx, m, nil)
 	if err != nil {
-		return aplan, report, err
+		return finalPlan, finalReport, fmt.Errorf("rollback plan generation failed: %w", err)
 	}
-	finalReport = report
-	return aplan, report, nil
+	finalPlan = rollbackPlan
+	finalReport, err = executeAndSave(ctx, m, rollbackPlan)
+	if err != nil {
+		return finalPlan, finalReport, fmt.Errorf("rollback execution failed: %w", err)
+	}
+	return finalPlan, finalReport, nil
 }
 
 func UpdateCmd(ctx context.Context, k *koanf.Koanf, quiet bool) error {

@@ -199,6 +199,26 @@ func TestMateriaCollector_Collect(t *testing.T) {
 	}
 }
 
+func TestMateriaCollector_Collect_DropsOldRunFormat(t *testing.T) {
+	old, err := toml.Marshal(map[string]any{
+		"timestamp": time.Now(),
+		"plan":      []string{"Install hello"},
+	})
+	require.NoError(t, err)
+	lister := mocks.NewMockHostManager(t)
+	lister.EXPECT().ListInstalledComponents().Return([]string{}, nil)
+	out := mocks.NewMockoutputLister(t)
+	out.EXPECT().List(mock.Anything, "", "lastrun").Return([]string{"lastrun.toml"}, nil)
+	out.EXPECT().Exists(mock.Anything, "lastrun.toml").Return(true, nil)
+	out.EXPECT().Get(mock.Anything, "lastrun.toml").Return(old, nil)
+	out.EXPECT().Remove(mock.Anything, "lastrun.toml").Return(nil)
+
+	c := MateriaCollector{manifest: &manifests.MateriaManifest{}, hostLister: lister, OutputDir: out}
+	got, err := c.Collect(t.Context(), &facts.Facts{})
+	require.NoError(t, err)
+	require.Equal(t, MateriaFacts{AssignedComponents: []string{}, InstalledComponents: []string{}}, got)
+}
+
 func TestMateriaConfigCollector_Collect(t *testing.T) {
 	tests := []struct {
 		name string // description of this test case
