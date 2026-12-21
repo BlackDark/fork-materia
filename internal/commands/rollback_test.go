@@ -40,14 +40,23 @@ func newGitUpstream(t *testing.T) *gitUpstream {
 // commit gives the test host a role, so the loaded manifest shows which revision is in use
 func (g *gitUpstream) commit(role string) string {
 	g.t.Helper()
-	require.NoError(g.t, os.MkdirAll(filepath.Join(g.path, "components"), 0o755))
-	require.NoError(g.t, os.WriteFile(filepath.Join(g.path, "components", ".gitkeep"), nil, 0o644))
-	manifest := "[Hosts.testhost]\nRoles = [\"" + role + "\"]\n[Roles." + role + "]\nComponents = []\n"
-	require.NoError(g.t, os.WriteFile(filepath.Join(g.path, manifests.MateriaManifestFile), []byte(manifest), 0o644))
+	return g.commitFiles(map[string]string{
+		"components/.gitkeep":         "",
+		manifests.MateriaManifestFile: "[Hosts.testhost]\nRoles = [\"" + role + "\"]\n[Roles." + role + "]\nComponents = []\n",
+	})
+}
+
+func (g *gitUpstream) commitFiles(files map[string]string) string {
+	g.t.Helper()
+	for name, content := range files {
+		path := filepath.Join(g.path, name)
+		require.NoError(g.t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(g.t, os.WriteFile(path, []byte(content), 0o644))
+	}
 	w, err := g.repo.Worktree()
 	require.NoError(g.t, err)
 	require.NoError(g.t, w.AddGlob("."))
-	hash, err := w.Commit(role, &git.CommitOptions{
+	hash, err := w.Commit("test", &git.CommitOptions{
 		Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
 	})
 	require.NoError(g.t, err)
