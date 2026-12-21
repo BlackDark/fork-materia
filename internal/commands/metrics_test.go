@@ -54,7 +54,7 @@ func TestRunExecute_MetricsReportFailure(t *testing.T) {
 			hm.EXPECT().ApplyService(ctx, "broken.service", services.ServiceRestart, 10).Return(tt.applyErr)
 			sm.EXPECT().Report(ctx).Return(map[string]source.SyncReport{"materia": {}})
 			if tt.rollbackErr != nil {
-				sm.EXPECT().Rollback(ctx).Return(tt.rollbackErr)
+				sm.EXPECT().Rollback(ctx, map[string]string(nil)).Return(tt.rollbackErr)
 			}
 
 			_, _, err := RunExecute(ctx, m, aplan)

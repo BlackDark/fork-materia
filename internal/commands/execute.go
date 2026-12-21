@@ -43,6 +43,15 @@ func RunExecute(ctx context.Context, m *materia.Materia, aplan *plan.Plan) (fina
 			log.Warnf("unable to save metrics: %v", merr)
 		}
 	}()
+	// saving this run can rotate the last successful one out, so look it up first
+	var applied map[string]string
+	if m.Rollback {
+		var aerr error
+		applied, aerr = m.LastAppliedRevisions(ctx)
+		if aerr != nil {
+			log.Warnf("unable to find the last applied revisions: %v", aerr)
+		}
+	}
 	finalReport, err = executeAndSave(ctx, m, aplan)
 	rErr, ok := errors.AsType[*materia.NeedRollbackTypeError](err)
 	if !ok {
@@ -53,8 +62,12 @@ func RunExecute(ctx context.Context, m *materia.Materia, aplan *plan.Plan) (fina
 	if nerr := m.Notifier.Notify(ctx, notify.NotifyRollback, fmt.Sprintf("Rollback initiated; Reason: %v", rErr)); nerr != nil {
 		log.Warnf("rolling back but failed to send rollback notification: %v", nerr)
 	}
-	if err := m.Source.Rollback(ctx); err != nil {
+	if err := m.Source.Rollback(ctx, applied); err != nil {
 		return finalPlan, finalReport, fmt.Errorf("rollback failed: %w", err)
+	}
+	// the manifest, snippets and attributes in memory are still those of the failed revision
+	if err := m.Sync(ctx, nil, true); err != nil {
+		return finalPlan, finalReport, fmt.Errorf("unable to load the rolled back sources: %w", err)
 	}
 	// pass nil facts to force a fresh facts gathering
 	rollbackPlan, err := RunPlan(ctx, m, nil)

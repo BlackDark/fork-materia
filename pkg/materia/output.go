@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"charm.land/log/v2"
 	"github.com/BurntSushi/toml"
 	"github.com/prometheus/common/expfmt"
 	"github.com/sergi/go-diff/diffmatchpatch"
@@ -31,6 +32,18 @@ type executionOutput struct {
 
 	TotalSteps     int `json:"total_steps" toml:"total_steps"`
 	CompletedSteps int `json:"completed_steps" toml:"completed_steps"`
+
+	// Successful is nil in files written before it was recorded
+	Successful *bool `json:"successful" toml:"successful"`
+	// SourceRevisions holds the revision of every source, keyed like SourceManager.Report
+	SourceRevisions map[string]string `json:"source_revisions" toml:"source_revisions"`
+}
+
+func (o executionOutput) succeeded() bool {
+	if o.Successful != nil {
+		return *o.Successful
+	}
+	return (o.CompletedSteps == -1) || (o.CompletedSteps >= o.TotalSteps)
 }
 
 type change struct {
@@ -42,7 +55,9 @@ type change struct {
 func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report ExecutionReport) error {
 	sourceReps := m.Source.Report(ctx)
 	reports := make([]SourceSyncReport, 0, len(sourceReps))
+	revisions := make(map[string]string, len(sourceReps))
 	for k, v := range sourceReps {
+		revisions[k] = v.NewRevision
 		newRep := SourceSyncReport{
 			Name:          k,
 			StartRevision: v.OldRevision,
@@ -50,6 +65,7 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 		}
 		reports = append(reports, newRep)
 	}
+	successful := report.Error == nil
 	execOutput := executionOutput{
 		Timestamp: report.Timestamp,
 
@@ -57,6 +73,9 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 
 		TotalSteps:     report.TotalSteps,
 		CompletedSteps: report.StepsCompleted,
+
+		Successful:      &successful,
+		SourceRevisions: revisions,
 	}
 
 	found := false
@@ -77,6 +96,37 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 		return fmt.Errorf("failed to encode output to TOML: %w", err)
 	}
 	return m.saveOutput(ctx, "lastrun", content.Bytes())
+}
+
+// LastAppliedRevisions returns the source revisions of the most recent successful execution.
+// It is empty if no saved execution is known to have succeeded.
+func (m *Materia) LastAppliedRevisions(ctx context.Context) (map[string]string, error) {
+	for i := 0; ; i++ {
+		path := outputPath("lastrun", i)
+		exists, err := m.Output.Exists(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, nil
+		}
+		data, err := m.Output.Get(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		// only decode what's needed, so the format of the plan doesn't matter
+		var run struct {
+			Successful      bool              `toml:"successful"`
+			SourceRevisions map[string]string `toml:"source_revisions"`
+		}
+		if _, err := toml.Decode(string(data), &run); err != nil {
+			log.Warnf("skipping unreadable run file %v: %v", path, err)
+			continue
+		}
+		if run.Successful && len(run.SourceRevisions) > 0 {
+			return run.SourceRevisions, nil
+		}
+	}
 }
 
 func (m *Materia) SavePlan(ctx context.Context, p *plan.Plan) error {

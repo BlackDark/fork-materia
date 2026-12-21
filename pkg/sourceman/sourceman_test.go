@@ -2,6 +2,8 @@ package sourceman
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -168,4 +170,98 @@ password = "token"
 	assert.Equal(t, "git.example.com", remote.OciSource.Registry)
 	assert.Equal(t, "user/materia-caddy", remote.OciSource.Repository)
 	assert.Equal(t, "2026-03-06", remote.OciSource.Tag)
+}
+
+func Test_Sourceman_Rollback(t *testing.T) {
+	const gone = "gone"
+	tests := []struct {
+		name     string
+		primary  source.SyncReport
+		remote   source.SyncReport
+		applied  map[string]string
+		want     []string // revisions synced, primary first
+		cleaned  bool
+		wantErr  bool
+		syncFail string
+	}{
+		{
+			name:    "uses the revisions from before the sync without a known run",
+			primary: source.SyncReport{OldRevision: "a", NewRevision: "b"},
+			remote:  source.SyncReport{OldRevision: "1", NewRevision: "2"},
+			want:    []string{"a", "1"},
+		},
+		{
+			name:    "prefers the applied revisions",
+			primary: source.SyncReport{OldRevision: "c", NewRevision: "c"},
+			remote:  source.SyncReport{OldRevision: "3", NewRevision: "3"},
+			applied: map[string]string{"materia": "a", "remote/test": "1"},
+			want:    []string{"a", "1"},
+		},
+		{
+			name:    "leaves unchanged remotes alone",
+			primary: source.SyncReport{OldRevision: "a", NewRevision: "b"},
+			remote:  source.SyncReport{OldRevision: "", NewRevision: "1"},
+			applied: map[string]string{"materia": "a", "remote/test": "1"},
+			want:    []string{"a"},
+		},
+		{
+			name:    "cleans new remotes",
+			primary: source.SyncReport{OldRevision: "a", NewRevision: "b"},
+			remote:  source.SyncReport{NewRevision: "1"},
+			want:    []string{"a"},
+			cleaned: true,
+		},
+		{
+			name:     "falls back when the applied revision no longer exists",
+			primary:  source.SyncReport{OldRevision: "b", NewRevision: "c"},
+			remote:   source.SyncReport{OldRevision: "1", NewRevision: "1"},
+			applied:  map[string]string{"materia": gone},
+			want:     []string{gone, "b"},
+			syncFail: gone,
+		},
+		{
+			name:    "current revision was already applied",
+			primary: source.SyncReport{OldRevision: "a", NewRevision: "b"},
+			applied: map[string]string{"materia": "b"},
+			wantErr: true,
+		},
+		{
+			name:    "nothing to go back to",
+			primary: source.SyncReport{NewRevision: "b"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var synced []string
+			newSource := func() *mocks.MockSource {
+				ms := mocks.NewMockSource(t)
+				ms.EXPECT().Inspect().Return(source.SyncInspectReport{SupportsRollback: true})
+				ms.EXPECT().Sync(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, o source.SyncOpts) (*source.SyncReport, error) {
+					synced = append(synced, o.Revision)
+					if o.Revision == tt.syncFail {
+						return nil, errors.New("revision not found")
+					}
+					return &source.SyncReport{NewRevision: o.Revision}, nil
+				}).Maybe()
+				ms.EXPECT().String().Return("mock").Maybe()
+				return ms
+			}
+			remote := newSource()
+			if tt.cleaned {
+				remote.EXPECT().Clean().Return(nil)
+			}
+			s := &SourceManager{sources: []sourcePlan{
+				{Source: newSource(), Primary: true, Report: &tt.primary},
+				{Source: remote, Name: "test", Report: &tt.remote},
+			}}
+			err := s.Rollback(t.Context(), tt.applied)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.want, synced)
+		})
+	}
 }

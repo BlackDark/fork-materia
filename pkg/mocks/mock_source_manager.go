@@ -700,16 +700,16 @@ func (_c *MockSourceManager_Report_Call) RunAndReturn(run func(context1 context.
 }
 
 // Rollback provides a mock function for the type MockSourceManager
-func (_mock *MockSourceManager) Rollback(context1 context.Context) error {
-	ret := _mock.Called(context1)
+func (_mock *MockSourceManager) Rollback(ctx context.Context, applied map[string]string) error {
+	ret := _mock.Called(ctx, applied)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Rollback")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
-		r0 = returnFunc(context1)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, map[string]string) error); ok {
+		r0 = returnFunc(ctx, applied)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -722,19 +722,25 @@ type MockSourceManager_Rollback_Call struct {
 }
 
 // Rollback is a helper method to define mock.On call
-//   - context1 context.Context
-func (_e *MockSourceManager_Expecter) Rollback(context1 any) *MockSourceManager_Rollback_Call {
-	return &MockSourceManager_Rollback_Call{Call: _e.mock.On("Rollback", context1)}
+//   - ctx context.Context
+//   - applied map[string]string
+func (_e *MockSourceManager_Expecter) Rollback(ctx any, applied any) *MockSourceManager_Rollback_Call {
+	return &MockSourceManager_Rollback_Call{Call: _e.mock.On("Rollback", ctx, applied)}
 }
 
-func (_c *MockSourceManager_Rollback_Call) Run(run func(context1 context.Context)) *MockSourceManager_Rollback_Call {
+func (_c *MockSourceManager_Rollback_Call) Run(run func(ctx context.Context, applied map[string]string)) *MockSourceManager_Rollback_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
+		var arg1 map[string]string
+		if args[1] != nil {
+			arg1 = args[1].(map[string]string)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -745,7 +751,7 @@ func (_c *MockSourceManager_Rollback_Call) Return(err error) *MockSourceManager_
 	return _c
 }
 
-func (_c *MockSourceManager_Rollback_Call) RunAndReturn(run func(context1 context.Context) error) *MockSourceManager_Rollback_Call {
+func (_c *MockSourceManager_Rollback_Call) RunAndReturn(run func(ctx context.Context, applied map[string]string) error) *MockSourceManager_Rollback_Call {
 	_c.Call.Return(run)
 	return _c
 }

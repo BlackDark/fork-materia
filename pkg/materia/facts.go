@@ -138,7 +138,7 @@ func (c *MateriaCollector) Collect(ctx context.Context, accum *facts.Facts) (any
 				} else {
 					res.LastRevision = out.EndRevision
 					res.LastRun = out.Timestamp.UTC().Format(time.RFC3339)
-					res.LastRunSuccessful = (out.CompletedSteps == -1) || (out.CompletedSteps >= out.TotalSteps)
+					res.LastRunSuccessful = out.succeeded()
 				}
 			}
 		}
