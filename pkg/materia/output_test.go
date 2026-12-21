@@ -171,3 +171,34 @@ func fileExists(filename string) bool {
 	// The file may or may not exist (e.g., permission denied, disk error)
 	return false
 }
+
+func TestMateria_LastAppliedRevisions(t *testing.T) {
+	om, err := repository.NewManagedDir(t.TempDir(), 0o755)
+	require.NoError(t, err)
+	osm := mocks.NewMockSourceManager(t)
+	m := Materia{Output: om, Source: osm, OutputMax: 5}
+
+	applied, err := m.LastAppliedRevisions(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, applied)
+
+	// written before revisions were recorded per source
+	require.NoError(t, om.Install(t.Context(), "lastrun.toml", []byte("end_revision = \"a\"\ntotal_steps = 1\ncompleted_steps = 1\n")))
+	applied, err = m.LastAppliedRevisions(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, applied)
+
+	save := func(revision string, runErr error) {
+		osm.EXPECT().Report(mock.Anything).Return(map[string]source.SyncReport{
+			"materia":     {NewRevision: revision},
+			"remote/test": {NewRevision: revision + "-remote"},
+		}).Once()
+		// a failed final service check still completes every step
+		require.NoError(t, m.SaveExecution(t.Context(), plan.NewPlan(), ExecutionReport{StepsCompleted: 1, TotalSteps: 1, Error: runErr}))
+	}
+	save("b", nil)
+	save("c", errors.New("unhealthy"))
+	applied, err = m.LastAppliedRevisions(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"materia": "b", "remote/test": "b-remote"}, applied)
+}

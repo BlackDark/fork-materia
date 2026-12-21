@@ -144,7 +144,15 @@ This feature currently works with the `git` and `oci` sources. When rolling back
 
 The setting value will determine what health check system to use. Currently the only supported option is "service": Materia will rollback if a service state change causes the service to enter the `failed` state or if the final service check reports a different state than expected.
 
+Materia rolls back to the source revisions of the last successful run, as recorded in the output directory. If there is none, it uses the revisions from before the current sync. There is no rollback if the current revision was already applied successfully.
+
+An `update` that was rolled back exits with a non-zero exit code.
+
 Valid options: "service".
+
+#### `MATERIA_ROLLBACK__GRACE_PERIOD`/**rollback.grace_period**
+
+How long in seconds to wait for a failed service to recover before it counts as unhealthy. Only applies to services that systemd restarts automatically (`Restart=` is set to anything but `no`). Defaults to `0` (don't wait).
 
 ## See Also
 

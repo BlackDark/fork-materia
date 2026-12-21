@@ -1,7 +1,9 @@
 package sourceman
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -24,8 +26,22 @@ type SourceManConfig struct {
 type sourcePlan struct {
 	source.Source
 	Primary bool
+	Name    string // set for remote components
 	Opts    *source.SyncOpts
 	Report  *source.SyncReport
+}
+
+// key identifies the source in reports
+func (p sourcePlan) key() string {
+	switch {
+	case p.Primary:
+		return "materia"
+	case p.Name != "":
+		// multiple remotes can share the same URL, so that isn't enough
+		return "remote/" + p.Name
+	default:
+		return p.String()
+	}
 }
 
 type SourceReport struct {
@@ -92,17 +108,13 @@ func (s *SourceManager) Report(ctx context.Context) map[string]source.SyncReport
 	result := make(map[string]source.SyncReport)
 	for _, src := range s.sources {
 		if src.Report != nil {
-			key := src.String()
-			if src.Primary {
-				key = "materia"
-			}
-			result[key] = *src.Report
+			result[src.key()] = *src.Report
 		}
 	}
 	return result
 }
 
-func (s *SourceManager) Rollback(ctx context.Context) error {
+func (s *SourceManager) Rollback(ctx context.Context, applied map[string]string) error {
 	for _, src := range s.sources {
 		if !src.Inspect().SupportsRollback {
 			return fmt.Errorf("unsupported source type: %v", src.Source)
@@ -112,39 +124,50 @@ func (s *SourceManager) Rollback(ctx context.Context) error {
 		if src.Report == nil {
 			return fmt.Errorf("no report for %v", src.Source)
 		}
-		r := src.Report
-		if r.OldRevision == "" && src.Primary {
-			return fmt.Errorf("primary source has no previous revision")
-		}
-		if r.OldRevision == r.NewRevision && src.Primary {
-			return fmt.Errorf("primary source previous revision is same as current")
-		}
-		o := source.SyncOpts{
-			Revision: r.OldRevision,
-		}
-		if src.Opts != nil {
-			o.Subpath = src.Opts.Subpath
-		}
-		log.Info("rolling back", "source", src.Source, "rollback_revision", r.OldRevision)
-		if r.OldRevision == "" {
-			err := src.Clean()
-			if err != nil {
+		old, current := src.Report.OldRevision, src.Report.NewRevision
+		target := cmp.Or(applied[src.key()], old)
+		if target == "" {
+			if src.Primary {
+				return errors.New("primary source has no previous revision")
+			}
+			// the remote was added by this sync
+			if err := src.Clean(); err != nil {
 				return err
 			}
-		} else {
-			report, err := src.Sync(ctx, o)
-			if err != nil {
-				return fmt.Errorf("unable to rollback %v: %w", src.Source, err)
-			}
-			src.Report = report
-			s.sources[i] = src
+			continue
 		}
+		if target == current {
+			if src.Primary {
+				return errors.New("primary source previous revision is same as current")
+			}
+			continue
+		}
+
+		log.Info("rolling back", "source", src.Source, "rollback_revision", target)
+		report, err := s.syncRevision(ctx, src, target)
+		if err != nil && old != "" && old != target && old != current {
+			log.Warn("last applied revision is unavailable, using the one from before the sync", "source", src.Source, "rollback_revision", old, "error", err)
+			report, err = s.syncRevision(ctx, src, old)
+		}
+		if err != nil {
+			return fmt.Errorf("unable to rollback %v: %w", src.Source, err)
+		}
+		src.Report = report
+		s.sources[i] = src
 	}
 	return nil
 }
 
+func (s *SourceManager) syncRevision(ctx context.Context, src sourcePlan, revision string) (*source.SyncReport, error) {
+	o := source.SyncOpts{Revision: revision}
+	if src.Opts != nil {
+		o.Subpath = src.Opts.Subpath
+	}
+	return src.Sync(ctx, o)
+}
+
 func (s *SourceManager) AddSource(newSource source.Source, opts *source.SyncOpts, report *source.SyncReport, primary bool) error {
-	s.sources = append(s.sources, sourcePlan{newSource, primary, opts, report})
+	s.sources = append(s.sources, sourcePlan{Source: newSource, Primary: primary, Opts: opts, Report: report})
 	return nil
 }
 
@@ -199,7 +222,7 @@ func (s *SourceManager) LoadRemotes(ctx context.Context, filename string) error 
 		}, report, false); err != nil {
 			return fmt.Errorf("unable to add remote component source %v: %w", name, err)
 		}
-
+		s.sources[len(s.sources)-1].Name = name
 	}
 	return s.remoteRegistry.Prune()
 }

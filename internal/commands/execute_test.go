@@ -39,7 +39,7 @@ func newTestMateria(t *testing.T, hm *mocks.MockHostManager, sm *mocks.MockSourc
 		Hosts: map[string]manifests.Host{
 			"testhost": {},
 		},
-	}, nil).Once()
+	}, nil)
 
 	m, err := materia.New(context.Background(), cfg, hm, sm)
 	require.NoError(t, err)
@@ -67,8 +67,8 @@ func TestExecuteUpdate_RollbackReturnsError(t *testing.T) {
 	}))
 
 	hm.EXPECT().ApplyService(ctx, "broken.service", services.ServiceRestart, 10).Return(services.ErrStateChangeFailed)
-	sm.EXPECT().Report(ctx).Return(map[string]source.SyncReport{})
-	sm.EXPECT().Rollback(ctx).Return(nil)
+	sm.EXPECT().Report(ctx).Return(map[string]source.SyncReport{"materia": {}})
+	sm.EXPECT().Rollback(ctx, map[string]string(nil)).Return(nil)
 	hm.EXPECT().ListInstalledComponents().Return([]string{}, nil)
 
 	err := executeUpdate(ctx, m, aplan, true)
@@ -101,7 +101,7 @@ func TestExecuteUpdate_SuccessReturnsNil(t *testing.T) {
 		State: services.StateActive,
 	}, nil)
 	hm.EXPECT().WaitUntilState(ctx, "ok.service", services.StateActive, 10).Return(nil)
-	sm.EXPECT().Report(ctx).Return(map[string]source.SyncReport{})
+	sm.EXPECT().Report(ctx).Return(map[string]source.SyncReport{"materia": {}})
 
 	err := executeUpdate(ctx, m, aplan, true)
 	assert.NoError(t, err)
