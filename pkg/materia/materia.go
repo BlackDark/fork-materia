@@ -121,7 +121,7 @@ func New(ctx context.Context, c *MateriaConfig, hm HostManager, srcman SourceMan
 	nc := c.NotifyConfig
 	sc := c.ServicesConfig
 
-	e := executor.NewExecutor(ec, hm, sc.Timeout)
+	e := executor.NewExecutor(ec, hm, sc.Timeout, c.RollbackConfig.GracePeriod)
 	p := planner.NewPlanner(pc, hm)
 	var l Locker
 	switch c.Lock {

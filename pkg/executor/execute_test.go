@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/sergi/go-diff/diffmatchpatch"
 	"github.com/stretchr/testify/assert"
@@ -376,3 +377,134 @@ func TestExecute_StartAndEnableStillChecksActive(t *testing.T) {
 	assert.Equal(t, p.Size(), steps)
 }
 
+func TestExecute_TransientRestartGracePeriod(t *testing.T) {
+	serviceRes := components.Resource{
+		Path:       "lanatt.service",
+		HostObject: "lanatt.service",
+		Parent:     "lanatt",
+		Kind:       components.ResourceTypeService,
+	}
+
+	t.Run("recovers after ApplyService failure when Restart!=no", func(t *testing.T) {
+		ctx := context.Background()
+		hm := mocks.NewMockHostManager(t)
+
+		p := plan.NewPlan()
+		require.NoError(t, p.Add(actions.Action{Todo: actions.ActionRestart, Parent: "lanatt", Target: serviceRes}))
+
+		hm.EXPECT().ApplyService(ctx, "lanatt.service", services.ServiceRestart, 0).Return(services.ErrStateChangeFailed)
+		hm.EXPECT().GetService(ctx, "lanatt.service").Return(&services.Service{
+			Name:    "lanatt.service",
+			State:   services.StateActivating,
+			Restart: "on-failure",
+		}, nil).Once()
+		hm.EXPECT().GetService(ctx, "lanatt.service").Return(&services.Service{
+			Name:    "lanatt.service",
+			State:   services.StateActive,
+			Restart: "on-failure",
+		}, nil).Twice()
+		hm.EXPECT().WaitUntilState(ctx, "lanatt.service", services.StateActive, 0).Return(nil)
+
+		e := &Executor{
+			host:                 hm,
+			gracePeriod:          200 * time.Millisecond,
+			recoveryPollInterval: 5 * time.Millisecond,
+		}
+		steps, err := e.Execute(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, 1, steps)
+	})
+
+	t.Run("recovers after final check failure when Restart!=no", func(t *testing.T) {
+		ctx := context.Background()
+		hm := mocks.NewMockHostManager(t)
+
+		p := plan.NewPlan()
+		require.NoError(t, p.Add(actions.Action{Todo: actions.ActionRestart, Parent: "lanatt", Target: serviceRes}))
+
+		hm.EXPECT().ApplyService(ctx, "lanatt.service", services.ServiceRestart, 0).Return(nil)
+		hm.EXPECT().GetService(ctx, "lanatt.service").Return(&services.Service{
+			Name:    "lanatt.service",
+			State:   services.StateActivating,
+			Restart: "on-failure",
+		}, nil).Twice()
+		hm.EXPECT().WaitUntilState(ctx, "lanatt.service", services.StateActive, 0).Return(services.ErrStateChangeFailed)
+		hm.EXPECT().GetService(ctx, "lanatt.service").Return(&services.Service{
+			Name:    "lanatt.service",
+			State:   services.StateActive,
+			Restart: "on-failure",
+		}, nil).Once()
+
+		e := &Executor{
+			host:                 hm,
+			gracePeriod:          200 * time.Millisecond,
+			recoveryPollInterval: 5 * time.Millisecond,
+		}
+		steps, err := e.Execute(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, 1, steps)
+	})
+
+	t.Run("does not wait when Restart=no", func(t *testing.T) {
+		ctx := context.Background()
+		hm := mocks.NewMockHostManager(t)
+
+		p := plan.NewPlan()
+		require.NoError(t, p.Add(actions.Action{Todo: actions.ActionRestart, Parent: "lanatt", Target: serviceRes}))
+
+		hm.EXPECT().ApplyService(ctx, "lanatt.service", services.ServiceRestart, 0).Return(services.ErrStateChangeFailed)
+		hm.EXPECT().GetService(ctx, "lanatt.service").Return(&services.Service{
+			Name:    "lanatt.service",
+			State:   services.StateFailed,
+			Restart: "no",
+		}, nil).Once()
+
+		e := &Executor{
+			host:                 hm,
+			gracePeriod:          5 * time.Second,
+			recoveryPollInterval: 5 * time.Millisecond,
+		}
+		_, err := e.Execute(ctx, p)
+		var unhealthy *ErrServiceUnhealthy
+		assert.ErrorAs(t, err, &unhealthy)
+	})
+
+	t.Run("fails when grace period expires without recovery", func(t *testing.T) {
+		ctx := context.Background()
+		hm := mocks.NewMockHostManager(t)
+
+		p := plan.NewPlan()
+		require.NoError(t, p.Add(actions.Action{Todo: actions.ActionRestart, Parent: "lanatt", Target: serviceRes}))
+
+		hm.EXPECT().ApplyService(ctx, "lanatt.service", services.ServiceRestart, 0).Return(services.ErrStateChangeFailed)
+		hm.EXPECT().GetService(ctx, "lanatt.service").Return(&services.Service{
+			Name:    "lanatt.service",
+			State:   services.StateActivating,
+			Restart: "on-failure",
+		}, nil)
+
+		e := &Executor{
+			host:                 hm,
+			gracePeriod:          25 * time.Millisecond,
+			recoveryPollInterval: 5 * time.Millisecond,
+		}
+		_, err := e.Execute(ctx, p)
+		var unhealthy *ErrServiceUnhealthy
+		assert.ErrorAs(t, err, &unhealthy)
+	})
+
+	t.Run("fails immediately when grace period is 0", func(t *testing.T) {
+		ctx := context.Background()
+		hm := mocks.NewMockHostManager(t)
+
+		p := plan.NewPlan()
+		require.NoError(t, p.Add(actions.Action{Todo: actions.ActionRestart, Parent: "lanatt", Target: serviceRes}))
+
+		hm.EXPECT().ApplyService(ctx, "lanatt.service", services.ServiceRestart, 0).Return(services.ErrStateChangeFailed)
+
+		e := &Executor{host: hm, gracePeriod: 0}
+		_, err := e.Execute(ctx, p)
+		var unhealthy *ErrServiceUnhealthy
+		assert.ErrorAs(t, err, &unhealthy)
+	})
+}

@@ -47,15 +47,15 @@ func cleanupBuildArtifact(ctx context.Context, e *Executor, v actions.Action) er
 }
 
 func ensureQuadlet(ctx context.Context, e *Executor, v actions.Action) error {
-	err := modifyService(ctx, e.host, actions.Action{
+	err := e.modifyService(ctx, actions.Action{
 		Todo:   actions.ActionReload,
 		Parent: components.RootComponent,
 		Target: components.Resource{Kind: components.ResourceTypeHost},
-	}, e.defaultTimeout)
+	})
 	if err != nil {
 		return err
 	}
-	err = modifyService(ctx, e.host, actions.Action{
+	err = e.modifyService(ctx, actions.Action{
 		Todo:   actions.ActionRestart,
 		Parent: v.Parent,
 		Target: components.Resource{
@@ -63,7 +63,7 @@ func ensureQuadlet(ctx context.Context, e *Executor, v actions.Action) error {
 			Path:   v.Target.Service(),
 			Kind:   components.ResourceTypeService,
 		},
-	}, e.defaultTimeout)
+	})
 	if err != nil {
 		return err
 	}
@@ -71,11 +71,11 @@ func ensureQuadlet(ctx context.Context, e *Executor, v actions.Action) error {
 }
 
 func serviceAction(ctx context.Context, e *Executor, v actions.Action) error {
-	err := modifyService(ctx, e.host, v, e.defaultTimeout)
+	err := e.modifyService(ctx, v)
 	if err != nil {
 		return err
 	}
-	err = waitService(ctx, e.host, v, e.defaultTimeout)
+	err = e.waitService(ctx, v)
 	if err != nil {
 		return err
 	}
