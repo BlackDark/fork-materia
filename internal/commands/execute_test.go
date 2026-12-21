@@ -39,7 +39,7 @@ func newTestMateria(t *testing.T, hm *mocks.MockHostManager, sm *mocks.MockSourc
 		},
 	}, nil).Once()
 
-	m, err := materia.New(context.Background(), cfg, hm, sm, nil)
+	m, err := materia.New(context.Background(), cfg, hm, sm)
 	require.NoError(t, err)
 	return m
 }
@@ -54,7 +54,7 @@ func TestExecuteUpdate_RollbackReturnsError(t *testing.T) {
 		Path:       "broken.service",
 		HostObject: "broken.service",
 		Parent:     "broken",
-		Kind:       components.ResourceTypeService,
+		Kind:       components.ResourceTypeUnit,
 	}
 	aplan := plan.NewPlan()
 	require.NoError(t, aplan.Add(actions.Action{
@@ -83,7 +83,7 @@ func TestExecuteUpdate_SuccessReturnsNil(t *testing.T) {
 		Path:       "ok.service",
 		HostObject: "ok.service",
 		Parent:     "ok",
-		Kind:       components.ResourceTypeService,
+		Kind:       components.ResourceTypeUnit,
 	}
 	aplan := plan.NewPlan()
 	require.NoError(t, aplan.Add(actions.Action{
