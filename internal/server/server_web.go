@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -56,6 +57,10 @@ func (s *Server) factsHookHandler(ctx context.Context) func(w http.ResponseWrite
 		var resFacts *facts.Facts
 		err := s.runner(func(m *materia.Materia) error {
 			var err error
+			// facts depend on the manifest, which is only loaded by a sync
+			if err := commands.RunSync(ctx, m, nil); err != nil {
+				return fmt.Errorf("unable to sync: %w", err)
+			}
 			resFacts, err = commands.RunFacts(ctx, m)
 			if err != nil {
 				return err
@@ -64,6 +69,7 @@ func (s *Server) factsHookHandler(ctx context.Context) func(w http.ResponseWrite
 			return nil
 		})
 		if err != nil {
+			log.Warnf("unable to generate facts: %v", err)
 			http.Error(w, "unable to generate facts", http.StatusInternalServerError)
 			return
 		}

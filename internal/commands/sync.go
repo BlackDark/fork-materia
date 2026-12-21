@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 
+	"charm.land/log/v2"
 	"github.com/knadh/koanf/v2"
 	"primamateria.systems/materia/pkg/materia"
 	"primamateria.systems/materia/pkg/source"
@@ -10,11 +11,7 @@ import (
 
 // shared between cli and server
 func RunSync(ctx context.Context, m *materia.Materia, opts *source.SyncOpts) error {
-	err := m.Sync(ctx, nil, m.Config.NoSync)
-	if err != nil {
-		return err
-	}
-	return nil
+	return m.Sync(ctx, opts, m.Config.NoSync)
 }
 
 func SyncCmd(ctx context.Context, k *koanf.Koanf) error {
@@ -22,5 +19,10 @@ func SyncCmd(ctx context.Context, k *koanf.Koanf) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err := m.Close(); err != nil {
+			log.Warnf("error closing materia: %v", err)
+		}
+	}()
 	return RunSync(ctx, m, nil)
 }
