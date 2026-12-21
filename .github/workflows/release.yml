@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: go
+
+      - name: Build release binaries
+        env:
+          TAG: ${{ inputs.tag }}
+          BUILD_TAGS: remote exclude_graphdriver_btrfs btrfs_noversion exclude_graphdriver_devicemapper containers_image_openpgp
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build \
+              -tags "${BUILD_TAGS}" \
+              -ldflags "-s -w -X main.Version=${TAG}" \
+              -o "dist/materia-linux-${arch}" \
+              ./cmd/materia
+          done
+          (cd dist && sha256sum materia-linux-amd64 materia-linux-arm64 > SHA256SUMS)
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release upload "${TAG}" \
+            dist/materia-linux-amd64 \
+            dist/materia-linux-arm64 \
+            dist/SHA256SUMS \
+            --clobber
