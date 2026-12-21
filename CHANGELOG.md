@@ -50,6 +50,13 @@ Best effort list of major changes and bugfixes
 - bugfix/rework: component overrides and extensions work as described
 - bugfix: services no longer tracked only get removed if they're running
 
+## [0.10.0-fork.2](https://github.com/BlackDark/fork-materia/compare/v0.10.0-fork.1...v0.10.0-fork.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **validate:** load the manifest and check the components of the host ([#15](https://github.com/BlackDark/fork-materia/issues/15)) ([e02d84b](https://github.com/BlackDark/fork-materia/commit/e02d84b97c2cba5779baae788c38f779388009e5))
+
 ## [0.10.0-fork.1](https://github.com/BlackDark/fork-materia/compare/v0.9.0...v0.10.0-fork.1) (2026-12-21)
 
 
