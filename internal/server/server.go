@@ -17,6 +17,7 @@ import (
 	"github.com/varlink/go/varlink"
 	"golang.org/x/sync/errgroup"
 	"primamateria.systems/materia/internal/commands"
+	"primamateria.systems/materia/pkg/actions"
 	"primamateria.systems/materia/pkg/materia"
 	"primamateria.systems/materia/pkg/notify"
 	"primamateria.systems/materia/pkg/plan"
@@ -238,8 +239,15 @@ func (s *Server) plan(ctx context.Context, m *materia.Materia) (*plan.Plan, erro
 }
 
 // reused between background and foreground sync
-func (s *Server) update(ctx context.Context, opts *source.SyncOpts) (steps, total int64, err error) {
+// progress is optional and called with the number of completed steps
+func (s *Server) update(ctx context.Context, opts *source.SyncOpts, progress func(done int)) (steps, total int64, err error) {
 	err = s.runner(func(m *materia.Materia) error {
+		m.Executor.OnStep = func(done, total int, next actions.Action) {
+			log.Infof("Step %v/%v: %v", done+1, total, next.Pretty())
+			if progress != nil {
+				progress(done)
+			}
+		}
 		if err := s.sync(ctx, m, opts); err != nil {
 			return fmt.Errorf("unable to sync sources: %w", err)
 		}
@@ -284,7 +292,7 @@ func (s *Server) backgroundUpdate(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			log.Info("Running background update")
-			_, _, err := s.update(ctx, nil)
+			_, _, err := s.update(ctx, nil, nil)
 			if err != nil {
 				log.Warnf("background update failed: %v", err)
 				if nerr := s.notifyOnFailure(ctx, "failed to update", err); nerr != nil {

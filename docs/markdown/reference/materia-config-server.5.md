@@ -99,6 +99,8 @@ What Unix socket to listen on for the Varlink API.
 
 Defaults to `unix:/run/materia/materia.sock` for root and `unix:/run/user/UID/materia/materia.sock` for rootless.
 
+`materia agent update` waits for as long as the update takes and prints its progress. `varlinkctl` gives up after 45 seconds by default, although the update itself carries on in the server. Use `varlinkctl -E`, or `--timeout=infinity`, for updates that can take longer. Older versions of `varlinkctl`, such as the one in systemd 255, have neither option.
+
 #### `MATERIA_SERVER__QUIT_ON_ERROR`/**server.quit_on_error**
 
 Whether the server should quit on error. Defaults to false.

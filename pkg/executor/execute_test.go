@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -507,4 +508,29 @@ func TestExecute_TransientRestartGracePeriod(t *testing.T) {
 		var unhealthy *ServiceUnhealthyError
 		assert.ErrorAs(t, err, &unhealthy)
 	})
+}
+
+func TestExecute_OnStep(t *testing.T) {
+	ctx := context.Background()
+	hm := mocks.NewMockHostManager(t)
+	p := plan.NewPlan()
+	for _, name := range []string{"one.service", "two.service"} {
+		require.NoError(t, p.Add(actions.Action{
+			Todo:   actions.ActionStop,
+			Parent: "hello",
+			Target: components.Resource{Path: name, HostObject: name, Parent: "hello", Kind: components.ResourceTypeUnit},
+		}))
+		hm.EXPECT().GetService(ctx, name).Return(nil, services.ErrServiceNotFound).Maybe()
+	}
+	var order []string
+	hm.EXPECT().ApplyService(ctx, mock.Anything, services.ServiceStop, 0).RunAndReturn(func(_ context.Context, name string, _ services.ServiceAction, _ int) error {
+		order = append(order, "run "+name)
+		return nil
+	})
+	e := &Executor{host: hm, OnStep: func(done, total int, next actions.Action) {
+		order = append(order, fmt.Sprintf("%v/%v %v", done, total, next.Target.Path))
+	}}
+	_, err := e.Execute(ctx, p)
+	require.NoError(t, err)
+	require.Equal(t, []string{"0/2 one.service", "run one.service", "1/2 two.service", "run two.service"}, order)
 }

@@ -31,6 +31,9 @@ type serviceComparison struct {
 
 type Executor struct {
 	ExecutorConfig
+	// OnStep is called before every step, if set. done is the number of steps already completed.
+	OnStep func(done, total int, next actions.Action)
+
 	host                 Host
 	defaultTimeout       int
 	gracePeriod          time.Duration
@@ -57,6 +60,9 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	for _, v := range plan.Steps() {
 		if e.Verbose {
 			log.Infof("%v. %v", steps+1, v.Pretty())
+		}
+		if e.OnStep != nil {
+			e.OnStep(steps, plan.Size(), v)
 		}
 		err := e.executeAction(ctx, v)
 		if err != nil {

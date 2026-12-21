@@ -105,10 +105,23 @@ func (a *Agent) Update(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	update_out, err := varlinkapi.Update().Call(ctx, conn)
+	receive, err := varlinkapi.Update().Send(ctx, conn, varlink.More)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Update ran: %v actions taken\n", update_out)
-	return nil
+	var reported int64
+	for {
+		steps, flags, err := receive(ctx)
+		if err != nil {
+			return err
+		}
+		if flags&varlink.Continues == 0 {
+			fmt.Printf("Update ran: %v actions taken\n", steps)
+			return nil
+		}
+		if steps != reported {
+			fmt.Printf("%v actions completed\n", steps)
+			reported = steps
+		}
+	}
 }
