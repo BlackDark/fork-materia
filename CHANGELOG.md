@@ -50,6 +50,21 @@ Best effort list of major changes and bugfixes
 - bugfix/rework: component overrides and extensions work as described
 - bugfix: services no longer tracked only get removed if they're running
 
+## [0.10.0-fork.1](https://github.com/BlackDark/fork-materia/compare/v0.9.0...v0.10.0-fork.1) (2026-12-21)
+
+
+### Features
+
+* **rollback:** roll back to the last applied revision ([#12](https://github.com/BlackDark/fork-materia/issues/12)) ([0477765](https://github.com/BlackDark/fork-materia/commit/047776555f47627e24b097dd25a550f6866d106e))
+* **server:** report the progress of updates ([#10](https://github.com/BlackDark/fork-materia/issues/10)) ([105e397](https://github.com/BlackDark/fork-materia/commit/105e39748bcf698838b1e5241a61e9538e31859f))
+
+
+### Bug Fixes
+
+* **lock:** apply the lock settings and honor lock timeouts ([#7](https://github.com/BlackDark/fork-materia/issues/7)) ([0cc0bd5](https://github.com/BlackDark/fork-materia/commit/0cc0bd5701d28dbb70b877bc8afed8a5435a5601))
+* **metrics:** report failed runs as failed ([#9](https://github.com/BlackDark/fork-materia/issues/9)) ([e835163](https://github.com/BlackDark/fork-materia/commit/e83516360c1d4d37ade130c3bcdec61b2fa21c04))
+* **server:** sync the requested revision and load the manifest for facts ([#8](https://github.com/BlackDark/fork-materia/issues/8)) ([86d780f](https://github.com/BlackDark/fork-materia/commit/86d780fd09bccc831a072ab9ab03c3959e0d2efb))
+
 ## 0.8.3
 - release: release source tarballs now include correct version information
 
