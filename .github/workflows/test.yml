@@ -1,0 +1,38 @@
+name: Test
+
+on:
+  pull_request:
+    branches: [fork/moving]
+  push:
+    branches: [fork/moving]
+
+permissions: {}
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -tags=remote,exclude_graphdriver_btrfs,btrfs_noversion,exclude_graphdriver_devicemapper,containers_image_openpgp
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: go golangci-lint
+
+      # scripts/integration-tests needs podman and a privileged container, so it is left out
+      - name: Lint
+        run: golangci-lint run ./cmd/... ./internal/... ./pkg/...
+
+      - name: Test
+        run: go test -race ./cmd/... ./internal/... ./pkg/...

@@ -45,6 +45,7 @@ func Test_DefaultMateriaDirs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", tc.configHome)
 			t.Setenv("XDG_DATA_HOME", tc.dataHome)
+			t.Setenv("XDG_RUNTIME_DIR", "")
 
 			got, err := DefaultMateriaDirs(tc.user)
 
