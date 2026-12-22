@@ -2,6 +2,7 @@ package sourceman
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"charm.land/log/v2"
 	"primamateria.systems/materia/pkg/components"
+	"primamateria.systems/materia/pkg/lock"
 	"primamateria.systems/materia/pkg/manifests"
 	"primamateria.systems/materia/pkg/repository"
 	"primamateria.systems/materia/pkg/source"
@@ -18,7 +20,7 @@ import (
 )
 
 type SourceManConfig struct {
-	SourceDir, SourceSubDir, RemoteDir string
+	SourceDir, SourceSubDir, LockDir, RemoteDir string
 }
 
 type sourcePlan struct {
@@ -43,6 +45,7 @@ type SourceManager struct {
 	sourceSubDir   string
 	remoteRegistry *repository.RemoteComponentRegistry
 	sources        []sourcePlan
+	lock           *lock.FileLock
 }
 
 func NewSourceManager(c *SourceManConfig) (*SourceManager, error) {
@@ -54,12 +57,17 @@ func NewSourceManager(c *SourceManConfig) (*SourceManager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create source component repo: %w", err)
 	}
+	srclock, err := lock.NewFileLock(filepath.Join(c.LockDir, "source-HASH.lock"), 90)
+	if err != nil {
+		return nil, err
+	}
 	return &SourceManager{
 		ComponentReader: repo,
 		sourceDir:       c.SourceDir,
 		sourceSubDir:    c.SourceSubDir,
 		remoteRegistry:  registry,
 		maker:           DefaultSourceMaker,
+		lock:            srclock,
 	}, nil
 }
 
@@ -68,6 +76,15 @@ func (s *SourceManager) sourceRoot(path string) string {
 }
 
 func (s *SourceManager) Sync(ctx context.Context, opts *source.SyncOpts) error {
+	err := s.lock.LockOrWait(ctx)
+	if err != nil {
+		// TODO handle lock timeout differently?
+		return err
+	}
+	defer func() {
+		uerr := s.lock.Unlock()
+		err = errors.Join(err, uerr)
+	}()
 	for i, src := range s.sources {
 		o := &source.SyncOpts{}
 		if src.Opts != nil {
@@ -103,6 +120,15 @@ func (s *SourceManager) Report(ctx context.Context) map[string]source.SyncReport
 }
 
 func (s *SourceManager) Rollback(ctx context.Context) error {
+	err := s.lock.LockOrWait(ctx)
+	if err != nil {
+		// TODO handle lock timeout differently?
+		return err
+	}
+	defer func() {
+		uerr := s.lock.Unlock()
+		err = errors.Join(err, uerr)
+	}()
 	for _, src := range s.sources {
 		if !src.Inspect().SupportsRollback {
 			return fmt.Errorf("unsupported source type: %v", src.Source)
@@ -157,6 +183,15 @@ func (s *SourceManager) LoadManifest(filename string) (*manifests.MateriaManifes
 }
 
 func (s *SourceManager) LoadRemotes(ctx context.Context, filename string) error {
+	err := s.lock.LockOrWait(ctx)
+	if err != nil {
+		// TODO handle lock timeout differently?
+		return err
+	}
+	defer func() {
+		uerr := s.lock.Unlock()
+		err = errors.Join(err, uerr)
+	}()
 	man, err := manifests.LoadMateriaManifest(s.sourceRoot(filename))
 	if err != nil {
 		return err
@@ -204,8 +239,17 @@ func (s *SourceManager) LoadRemotes(ctx context.Context, filename string) error 
 	return s.remoteRegistry.Prune()
 }
 
-func (s *SourceManager) Clean() error {
-	return s.ComponentReader.Clean()
+func (s *SourceManager) CleanAll(ctx context.Context) error {
+	err := s.lock.LockOrWait(ctx)
+	if err != nil {
+		// TODO handle lock timeout differently?
+		return err
+	}
+	defer func() {
+		uerr := s.lock.Unlock()
+		err = errors.Join(err, uerr)
+	}()
+	return s.Clean()
 }
 
 func DefaultSourceMaker(r manifests.RemoteComponentConfig, localpath string) (source.Source, error) {

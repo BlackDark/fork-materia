@@ -25,20 +25,27 @@ func mockMaker(t *testing.T, ms source.Source) func(_ manifests.RemoteComponentC
 	}
 }
 
+// func mustLock(t *testing.T, dir string) *lock.FileLock {
+// 	t.Helper()
+// 	l, err := lock.NewFileLock(dir, 90)
+// 	require.Nil(t, err)
+// 	return l
+// }
+
 func Test_Sourceman_NewSource(t *testing.T) {
 	base := t.TempDir()
-	dir, remote := filepath.Join(base, "source"), filepath.Join(base, "remote")
+	dir, remote, lock := filepath.Join(base, "source"), filepath.Join(base, "remote"), filepath.Join(base, "locks")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	srcman, err := NewSourceManager(&SourceManConfig{dir, "", remote})
+	srcman, err := NewSourceManager(&SourceManConfig{dir, "", lock, remote})
 	require.NoError(t, err)
 	require.NoError(t, srcman.Validate())
 }
 
 func Test_Sourceman_SubpathCreation(t *testing.T) {
 	base := t.TempDir()
-	dir, remote := filepath.Join(base, "source"), filepath.Join(base, "remote")
+	dir, remote, lock := filepath.Join(base, "source"), filepath.Join(base, "remote"), filepath.Join(base, "locks")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	srcman, err := NewSourceManager(&SourceManConfig{dir, "sub", remote})
+	srcman, err := NewSourceManager(&SourceManConfig{dir, "sub", lock, remote})
 	require.NoError(t, err)
 	require.Error(t, srcman.Validate())
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
@@ -47,9 +54,10 @@ func Test_Sourceman_SubpathCreation(t *testing.T) {
 
 func Test_Sourceman_LoadRemotes_NoRemotes(t *testing.T) {
 	base := t.TempDir()
-	dir, remote := filepath.Join(base, "source"), filepath.Join(base, "remote")
+	dir, remote, lock := filepath.Join(base, "source"), filepath.Join(base, "remote"), filepath.Join(base, "locks")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "components"), 0o755))
-	srcman, err := NewSourceManager(&SourceManConfig{dir, "", remote})
+	require.NoError(t, os.MkdirAll(lock, 0o755))
+	srcman, err := NewSourceManager(&SourceManConfig{dir, "", lock, remote})
 	require.NoError(t, err)
 	ms := mocks.NewMockSource(t)
 	srcman.maker = mockMaker(t, ms)
@@ -65,9 +73,10 @@ func Test_Sourceman_LoadRemotes_NoRemotes(t *testing.T) {
 
 func Test_Sourceman_LoadRemotes_EmptyRemoteDir(t *testing.T) {
 	base := t.TempDir()
-	dir := filepath.Join(base, "source")
+	dir, locks := filepath.Join(base, "source"), filepath.Join(base, "locks")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "components"), 0o755))
-	srcman, err := NewSourceManager(&SourceManConfig{dir, "", ""})
+	require.NoError(t, os.MkdirAll(locks, 0o755))
+	srcman, err := NewSourceManager(&SourceManConfig{dir, "", locks, ""})
 	require.NoError(t, err)
 	ms := mocks.NewMockSource(t)
 	srcman.maker = mockMaker(t, ms)
@@ -86,9 +95,10 @@ func Test_Sourceman_LoadRemotes_EmptyRemoteDir(t *testing.T) {
 
 func Test_Sourceman_LoadRemotes_OneEach(t *testing.T) {
 	base := t.TempDir()
-	dir, remote := filepath.Join(base, "source"), filepath.Join(base, "remote")
+	dir, remote, lock := filepath.Join(base, "source"), filepath.Join(base, "remote"), filepath.Join(base, "locks")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "components"), 0o755))
-	srcman, err := NewSourceManager(&SourceManConfig{dir, "", remote})
+	require.NoError(t, os.MkdirAll(lock, 0o755))
+	srcman, err := NewSourceManager(&SourceManConfig{dir, "", lock, remote})
 	require.NoError(t, err)
 	psource := mocks.NewMockSource(t)
 	require.NoError(t, srcman.AddSource(psource, &source.SyncOpts{}, &source.SyncReport{}, true))

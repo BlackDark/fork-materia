@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"time"
 
@@ -82,7 +81,6 @@ func (c *MateriaCollector) Collect(ctx context.Context, accum *facts.Facts) (any
 		if err != nil {
 			return nil, fmt.Errorf("unable to get roles from manifest: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "FBLTHP[167]: facts.go:81: roles=%+v\n", roles)
 	}
 
 	res.Hostname = hostname

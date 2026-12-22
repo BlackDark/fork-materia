@@ -45,6 +45,7 @@ func NewFromConfig(ctx context.Context, c *MateriaConfig, src source.Source) (*M
 	}
 	smc := &sourceman.SourceManConfig{
 		SourceDir:    c.SourceDir,
+		LockDir:      c.LockConfig.LockDir,
 		SourceSubDir: c.SourceSubpath,
 		RemoteDir:    c.RemoteDir,
 	}

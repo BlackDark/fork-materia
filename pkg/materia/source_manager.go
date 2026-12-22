@@ -16,6 +16,7 @@ type SourceManager interface {
 	Sync(context.Context, *source.SyncOpts) error
 	Report(context.Context) map[string]source.SyncReport
 	Rollback(context.Context) error
+	CleanAll(context.Context) error
 }
 
 type SourceSyncReport struct {

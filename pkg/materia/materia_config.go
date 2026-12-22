@@ -97,6 +97,7 @@ func NewConfig(k *koanf.Koanf) (*MateriaConfig, error) {
 	default:
 		return nil, fmt.Errorf("invalid lock config type: %v", lockVal)
 	}
+	c.LockConfig = lc
 
 	c.Attributes = k.String("attributes")
 	if k.Exists("age") || c.Attributes == "age" {
