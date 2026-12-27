@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"time"
 
@@ -23,7 +24,16 @@ type revisionHold struct {
 	HeldSince time.Time         `toml:"held_since"`
 	NextRetry time.Time         `toml:"next_retry"`
 	Reason    string            `toml:"reason"`
+	// StayFailures counts the syncs in a row that could not get back to Applied
+	StayFailures int       `toml:"stay_failures,omitempty"`
+	FailingSince time.Time `toml:"failing_since"`
 }
+
+// a failure to stay on the applied revision is taken as permanent once it has happened this often, over this long
+const (
+	stayAttempts = 3
+	stayPatience = 15 * time.Minute
+)
 
 // holdDelay doubles from an hour up to a day, so that a transient cause does not pin the host for good
 func holdDelay(attempts int) time.Duration {
@@ -71,11 +81,15 @@ func (m *Materia) HoldRevision(ctx context.Context, revisions, applied map[strin
 	}
 	hold.Attempts++
 	hold.NextRetry = now.Add(holdDelay(hold.Attempts))
+	log.Warn("holding back rolled back revision", "revision", revisions, "attempts", hold.Attempts, "next_retry", hold.NextRetry.Format(time.RFC3339))
+	return m.saveHold(ctx, hold)
+}
+
+func (m *Materia) saveHold(ctx context.Context, hold revisionHold) error {
 	content := bytes.NewBuffer([]byte{})
 	if err := toml.NewEncoder(content).Encode(hold); err != nil {
 		return err
 	}
-	log.Warn("holding back rolled back revision", "revision", revisions, "attempts", hold.Attempts, "next_retry", hold.NextRetry.Format(time.RFC3339))
 	return m.Output.Install(ctx, holdFile, content.Bytes())
 }
 
@@ -105,10 +119,30 @@ func (m *Materia) ApplyHold(ctx context.Context, opts *source.SyncOpts) error {
 	log.Warn("not applying rolled back revision, run `materia retry` to force it", "held", hold.Revisions, "staying_on", hold.Applied,
 		"reason", hold.Reason, "attempts", hold.Attempts, "next_retry", hold.NextRetry.Format(time.RFC3339))
 	if err := m.stayOn(ctx, hold.Applied); err != nil {
-		log.Error("unable to stay on the applied revision, using the current one although it was rolled back before", "held", hold.Revisions, "wanted", hold.Applied, "error", err)
-		return m.Sync(ctx, opts, false)
+		return m.giveUpStaying(ctx, opts, *hold, err)
 	}
-	return nil
+	if hold.StayFailures == 0 {
+		return nil
+	}
+	hold.StayFailures, hold.FailingSince = 0, time.Time{}
+	return m.saveHold(ctx, *hold)
+}
+
+// giveUpStaying fails the sync, so that a passing error does not get the held revision applied. An error that
+// stays must not stop the management of the host, so the current revision is used in the end.
+func (m *Materia) giveUpStaying(ctx context.Context, opts *source.SyncOpts, hold revisionHold, cause error) error {
+	hold.StayFailures++
+	if hold.FailingSince.IsZero() {
+		hold.FailingSince = time.Now()
+	}
+	if err := m.saveHold(ctx, hold); err != nil {
+		return errors.Join(cause, err)
+	}
+	if hold.StayFailures < stayAttempts || time.Since(hold.FailingSince) < stayPatience {
+		return fmt.Errorf("unable to stay on the applied revision, trying again on the next run: %w", cause)
+	}
+	log.Error("unable to stay on the applied revision, using the current one although it was rolled back before", "held", hold.Revisions, "wanted", hold.Applied, "failing_since", hold.FailingSince.Format(time.RFC3339), "error", cause)
+	return m.Sync(ctx, opts, false)
 }
 
 func (m *Materia) stayOn(ctx context.Context, applied map[string]string) error {
