@@ -14,6 +14,8 @@ import (
 	"primamateria.systems/materia/pkg/containers"
 )
 
+const maxServicePriority = 6
+
 type componentChanges struct {
 	resourceChanges []actions.Action
 	serviceChanges  []actions.Action
@@ -159,10 +161,16 @@ func (p *Plan) Size() int {
 }
 
 func (p *Plan) Steps() []actions.Action {
-	var steps []actions.Action
+	var steps, cleanups []actions.Action
 	sortedComps := p.listComponents()
 	for _, k := range sortedComps {
-		steps = append(steps, p.getResourceChanges(k)...)
+		for _, a := range p.getResourceChanges(k) {
+			if a.Todo == actions.ActionCleanup && a.Priority > maxServicePriority {
+				cleanups = append(cleanups, a)
+				continue
+			}
+			steps = append(steps, a)
+		}
 	}
 	var serviceSteps []actions.Action
 	for _, k := range sortedComps {
@@ -178,9 +186,8 @@ func (p *Plan) Steps() []actions.Action {
 		}
 		steps = append(steps, reload)
 	}
-	steps = mergeStepsIntoPlan(steps, serviceSteps)
-
-	return steps
+	// mergeStepsIntoPlan puts services in front of the first later-priority step, so cleanups go last
+	return append(mergeStepsIntoPlan(steps, serviceSteps), cleanups...)
 }
 
 func coalesceServices(changes []actions.Action) []actions.Action {
