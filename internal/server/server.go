@@ -257,6 +257,11 @@ func (s *Server) update(ctx context.Context, opts *source.SyncOpts, progress fun
 		}
 		if plan.Empty() {
 			log.Info("Update skipped; no changes planned.")
+			if !plan.Deferred() {
+				if err := m.ReleaseHold(ctx); err != nil {
+					log.Warnf("unable to release the held revision: %v", err)
+				}
+			}
 			return m.SettlePendingServices(ctx, plan)
 		}
 		log.Info("Executing the following plan:")

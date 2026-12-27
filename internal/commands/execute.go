@@ -55,6 +55,11 @@ func RunExecute(ctx context.Context, m *materia.Materia, aplan *plan.Plan) (fina
 	finalReport, err = executeAndSave(ctx, m, aplan)
 	rErr, ok := errors.AsType[*materia.NeedRollbackTypeError](err)
 	if !ok {
+		if err == nil && !aplan.Deferred() {
+			if herr := m.ReleaseHold(ctx); herr != nil {
+				log.Warnf("unable to release the held revision: %v", herr)
+			}
+		}
 		return finalPlan, finalReport, err
 	}
 
@@ -62,8 +67,13 @@ func RunExecute(ctx context.Context, m *materia.Materia, aplan *plan.Plan) (fina
 	if nerr := m.Notifier.Notify(ctx, notify.NotifyRollback, fmt.Sprintf("Rollback initiated; Reason: %v", rErr)); nerr != nil {
 		log.Warnf("rolling back but failed to send rollback notification: %v", nerr)
 	}
+	failed := m.Revisions(ctx)
 	if err := m.Source.Rollback(ctx, applied); err != nil {
 		return finalPlan, finalReport, fmt.Errorf("rollback failed: %w", err)
+	}
+	// recorded first, so the revision stays held even if the rollback doesn't get through
+	if err := m.HoldRevision(ctx, failed, m.Revisions(ctx), rErr); err != nil {
+		log.Warnf("unable to hold back the failed revision, the next run applies it again: %v", err)
 	}
 	// the manifest, snippets and attributes in memory are still those of the failed revision
 	if err := m.Sync(ctx, nil, true); err != nil {
@@ -133,6 +143,20 @@ func executeUpdate(ctx context.Context, m *materia.Materia, aplan *plan.Plan, qu
 		exErr = fmt.Errorf("%w: %v/%v rollback steps completed", ErrRolledBack, report.StepsCompleted, report.TotalSteps)
 	}
 	return errors.Join(exErr, saveErr)
+}
+
+// RetryCmd lifts every wait, so the next update tries held and failed things again
+func RetryCmd(ctx context.Context, k *koanf.Koanf) error {
+	m, err := SetupFromCli(ctx, k)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := m.Close(); err != nil {
+			log.Warnf("error closing materia: %v", err)
+		}
+	}()
+	return m.ForceRetry(ctx)
 }
 
 func RemoveCmd(ctx context.Context, k *koanf.Koanf, comp string) error {
