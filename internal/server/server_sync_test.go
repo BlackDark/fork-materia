@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,4 +88,32 @@ func TestFactsHook_LoadsManifest(t *testing.T) {
 	s.factsHookHandler(t.Context())(w, httptest.NewRequest(http.MethodGet, "/facts", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"assigned_components":["hello"]`)
+}
+
+func TestUpdate_EmptyPlanDropsObsoletePendingActions(t *testing.T) {
+	hm := mocks.NewMockHostManager(t)
+	sm := mocks.NewMockSourceManager(t)
+	s := newTestServer(t, hm, sm)
+	sm.EXPECT().Sync(mock.Anything, mock.Anything).Return(nil)
+	sm.EXPECT().LoadRemotes(mock.Anything, manifests.MateriaManifestFile).Return(nil)
+	sm.EXPECT().LoadManifest(manifests.MateriaManifestFile).Return(&manifests.MateriaManifest{
+		Hosts: map[string]manifests.Host{"testhost": {}},
+	}, nil)
+	hm.EXPECT().ListInstalledComponents().Return([]string{}, nil)
+
+	var pending string
+	build := s.materiaBuilder
+	s.materiaBuilder = func() (*materia.Materia, error) {
+		m, err := build()
+		if err != nil {
+			return nil, err
+		}
+		pending = filepath.Join(m.OutputDir, "pending-services.toml")
+		entry := "[[services]]\nservice = \"a.service\"\naction = \"Restart\"\ncomponent = \"gone\"\n"
+		return m, os.WriteFile(pending, []byte(entry), 0o644)
+	}
+
+	_, _, err := s.update(t.Context(), nil, nil)
+	require.NoError(t, err)
+	require.NoFileExists(t, pending)
 }

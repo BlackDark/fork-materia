@@ -11,6 +11,7 @@ import (
 	"github.com/emirpasic/gods/maps/treemap"
 	"primamateria.systems/materia/pkg/actions"
 	"primamateria.systems/materia/pkg/components"
+	"primamateria.systems/materia/pkg/containers"
 )
 
 type componentChanges struct {
@@ -43,6 +44,8 @@ type Plan struct {
 	size       int
 	changesMap maps.Map
 	needReload bool
+	settled    []string
+	pulls      map[string][]containers.ImagePull
 }
 
 func (p *Plan) addResourceChange(a actions.Action) {

@@ -63,7 +63,7 @@ func (g *gitUpstream) commitFiles(files map[string]string) string {
 	return hash.String()
 }
 
-func newGitMateria(t *testing.T, hm *mocks.MockHostManager, upstream *gitUpstream) *materia.Materia {
+func newGitMateria(t *testing.T, hm materia.HostManager, upstream *gitUpstream) *materia.Materia {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg, err := materia.DefaultConfig()

@@ -29,6 +29,7 @@ type ContainerManager interface {
 
 	ListImages(context.Context) ([]*containers.Image, error)
 	RemoveImage(context.Context, string) error
+	PullImage(context.Context, containers.ImagePull) error
 
 	GetContainer(context.Context, string) (*containers.Container, error)
 	ListContainers(context.Context, containers.ContainerListFilter) ([]*containers.Container, error)

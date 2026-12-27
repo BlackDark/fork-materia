@@ -42,6 +42,13 @@ func (m *Materia) Execute(ctx context.Context, aplan *plan.Plan) (ExecutionRepor
 	}()
 
 	startTime := time.Now()
+	pending, err := m.recordPendingServices(ctx, aplan)
+	if err != nil {
+		return ExecutionReport{Timestamp: startTime, TotalSteps: aplan.Size(), Error: err}, err
+	}
+	m.Executor.Tracker = pending
+	defer func() { m.Executor.Tracker = nil }()
+
 	steps, err := m.Executor.Execute(ctx, aplan)
 	report := ExecutionReport{
 		Timestamp:      startTime,

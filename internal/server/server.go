@@ -257,7 +257,7 @@ func (s *Server) update(ctx context.Context, opts *source.SyncOpts, progress fun
 		}
 		if plan.Empty() {
 			log.Info("Update skipped; no changes planned.")
-			return nil
+			return m.SettlePendingServices(ctx, plan)
 		}
 		log.Info("Executing the following plan:")
 		for _, step := range plan.PrettyLines() {

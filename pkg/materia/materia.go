@@ -486,6 +486,16 @@ func (m *Materia) Plan(ctx context.Context, snap *facts.Facts) (*plan.Plan, erro
 	if err != nil {
 		return nil, fmt.Errorf("unable to generate plan: %w", err)
 	}
+	if !m.Planner.OnlyResources {
+		pending, err := m.loadPendingServices(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("unable to load pending service actions: %w", err)
+		}
+		if err := m.Planner.AddPendingServices(ctx, actionPlan, assignedComponents, pending.list()); err != nil {
+			return nil, fmt.Errorf("unable to plan pending service actions: %w", err)
+		}
+		planner.AddImagePulls(actionPlan, assignedComponents)
+	}
 	planValidator := plan.NewDefaultValidationPipeline(installedNames)
 	if err := planValidator.Validate(actionPlan); err != nil {
 		return nil, fmt.Errorf("invalid plan generated: %w", err)
