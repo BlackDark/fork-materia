@@ -3,8 +3,11 @@ package commands
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +28,11 @@ type fakeHost struct {
 	unimplementedHost
 	*repository.HostComponentRepository
 
+	quadletDir string
+	// loaded is the image of every unit as of the last daemon-reload, running the one it was last started with
+	loaded, running map[string]string
+	failReload      error
+
 	units     map[string]*services.Service
 	failApply map[string]error
 	failPull  map[string]error
@@ -33,7 +41,10 @@ type fakeHost struct {
 
 func (f *fakeHost) ApplyService(_ context.Context, name string, action services.ServiceAction, _ int) error {
 	if action == services.ServiceReloadUnits {
-		return nil
+		if f.failReload != nil {
+			return f.failReload
+		}
+		return f.reload()
 	}
 	f.calls = append(f.calls, action.String()+" "+name)
 	if err := f.failApply[name]; err != nil {
@@ -48,7 +59,26 @@ func (f *fakeHost) ApplyService(_ context.Context, name string, action services.
 		state = services.StateInactive
 	}
 	f.units[name] = &services.Service{Name: name, State: state, ActiveSince: time.Now()}
+	if state == services.StateActive {
+		f.running[name] = f.loaded[name]
+	}
 	return nil
+}
+
+func (f *fakeHost) reload() error {
+	return filepath.WalkDir(f.quadletDir, func(path string, d fs.DirEntry, err error) error {
+		name, isContainer := strings.CutSuffix(filepath.Base(path), ".container")
+		if err != nil || !isContainer {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		_, image, _ := strings.Cut(string(content), "Image=")
+		f.loaded[name+".service"], _, _ = strings.Cut(image, "\n")
+		return nil
+	})
 }
 
 func (f *fakeHost) GetService(_ context.Context, name string) (*services.Service, error) {
@@ -59,7 +89,7 @@ func (f *fakeHost) GetService(_ context.Context, name string) (*services.Service
 }
 
 func (f *fakeHost) WaitUntilState(_ context.Context, name string, state services.ServiceState, _ int) error {
-	if unit, ok := f.units[name]; ok && unit.State == state {
+	if unit, ok := f.units[name]; state == services.StateInternalWildcard || ok && unit.State == state {
 		return nil
 	}
 	return services.ErrStateChangeFailed
@@ -94,6 +124,9 @@ func newRetryEnv(t *testing.T) *retryEnv {
 	require.NoError(t, err)
 	host := &fakeHost{
 		HostComponentRepository: repo,
+		quadletDir:              filepath.Join(tmp, "quadlets"),
+		loaded:                  map[string]string{},
+		running:                 map[string]string{},
 		units:                   map[string]*services.Service{},
 		failApply:               map[string]error{},
 		failPull:                map[string]error{},
@@ -175,22 +208,90 @@ func TestUpdateRetry_FailedPullLeavesTheServiceRunning(t *testing.T) {
 	assert.Equal(t, []string{"Pull registry.test/a:2", "Restart a.service"}, e.host.calls)
 }
 
-func TestUpdateRetry_FailedPullRollsBackAndTheNextUpdateTriesAgain(t *testing.T) {
+func TestUpdateRetry_FailedPullNeverRollsBack(t *testing.T) {
 	e := newRetryEnv(t)
 	e.m.Rollback = true
 	e.publish("2", "a", "b")
-	e.host.failPull["registry.test/a:2"] = errors.New("manifest unknown")
+	gatewayTimeout := errors.New("504 gateway timeout")
+	e.host.failPull["registry.test/a:2"] = gatewayTimeout
 
-	p := e.plan()
-	finalPlan, _, err := RunExecute(context.Background(), e.m, p)
-	require.NoError(t, err)
-	require.NotSame(t, p, finalPlan)
+	// the second run retries without a new commit
+	for range 2 {
+		p := e.plan()
+		finalPlan, _, err := RunExecute(context.Background(), e.m, p)
+		require.ErrorIs(t, err, gatewayTimeout)
+		require.Same(t, p, finalPlan)
+		assert.Equal(t, "registry.test/a:1", e.host.running["a.service"])
+		assert.Equal(t, "registry.test/b:2", e.host.running["b.service"])
+		assert.FileExists(t, e.pendingFile())
+	}
+	assert.Equal(t, 1, strings.Count(strings.Join(e.host.calls, "\n"), "Restart b.service"))
 
 	delete(e.host.failPull, "registry.test/a:2")
-	e.host.calls = nil
 	require.NoError(t, e.update())
-	assert.Contains(t, e.host.calls, "Pull registry.test/a:2")
-	assert.Contains(t, e.host.calls, "Restart a.service")
+	assert.Equal(t, "registry.test/a:2", e.host.running["a.service"])
+}
+
+func TestUpdateRetry_ReloadsUnitsThatWereWrittenButNeverLoaded(t *testing.T) {
+	e := newRetryEnv(t)
+	e.publish("2", "a", "b")
+	e.host.failReload = errors.New("reload failed")
+	require.ErrorIs(t, e.update(), e.host.failReload)
+
+	e.host.failReload = nil
+	require.NoError(t, e.update())
+	assert.Equal(t, "registry.test/a:2", e.host.running["a.service"])
+	assert.Equal(t, "registry.test/b:2", e.host.running["b.service"])
+}
+
+// publishJob makes "job" a lazy oneshot that runs again whenever its container changes
+func (e *retryEnv) publishJob(version string) {
+	e.t.Helper()
+	e.upstream.commitFiles(map[string]string{
+		"components/job/job.container": "[Container]\nImage=registry.test/job:" + version + "\n",
+		"components/job/" + manifests.ComponentManifestFile: "[[Services]]\nService = \"job.service\"\n" +
+			"Oneshot = true\nState = \"lazy\"\nRestartedBy = [\"job.container\"]\n",
+		manifests.MateriaManifestFile: "[Hosts.testhost]\nComponents = [\"job\"]\n",
+	})
+}
+
+func TestUpdateRetry_Oneshot(t *testing.T) {
+	tests := []struct {
+		name    string
+		failure error
+		// state the unit is in when the next update looks at it
+		later     services.ServiceState
+		wantRerun bool
+		wantKept  bool
+	}{
+		{name: "still running is left alone", failure: services.ErrOperationTimedOut, later: services.StateActivating, wantKept: true},
+		{name: "finished after the timeout is not run again", failure: services.ErrOperationTimedOut, later: services.StateInactive},
+		{name: "failed after the timeout runs again", failure: services.ErrOperationTimedOut, later: services.StateFailed, wantRerun: true},
+		{name: "never run because of a dependency runs again", failure: errors.New("finished with status: dependency"), later: services.StateInactive, wantRerun: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newRetryEnv(t)
+			e.publishJob("1")
+			require.NoError(t, e.update())
+			// triggers only fire for units systemd knows
+			e.host.units["job.service"] = &services.Service{Name: "job.service", State: services.StateInactive}
+			e.publishJob("2")
+			e.host.failApply["job.service"] = tt.failure
+			require.Error(t, e.update())
+
+			delete(e.host.failApply, "job.service")
+			e.host.units["job.service"] = &services.Service{Name: "job.service", State: tt.later}
+			e.host.calls = nil
+			require.NoError(t, e.update())
+			assert.Equal(t, tt.wantRerun, slices.Contains(e.host.calls, "Restart job.service"), e.host.calls)
+			if tt.wantKept {
+				assert.FileExists(t, e.pendingFile())
+			} else {
+				assert.NoFileExists(t, e.pendingFile())
+			}
+		})
+	}
 }
 
 func TestUpdateRetry_RestartThatFinishedOnItsOwnIsNotRepeated(t *testing.T) {

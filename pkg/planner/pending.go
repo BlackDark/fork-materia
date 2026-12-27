@@ -42,6 +42,14 @@ func PendingFromAction(a actions.Action) (plan.PendingService, bool) {
 	}, true
 }
 
+type pendingVerdict int
+
+const (
+	pendingSettled pendingVerdict = iota // not needed anymore
+	pendingRun
+	pendingHold // keep it, but don't touch the unit now
+)
+
 // AddPendingServices merges the service actions left over from earlier runs into the plan.
 // Those that are not needed anymore are marked as settled.
 func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan, assigned []*components.Component, pending []plan.PendingService) error {
@@ -52,13 +60,16 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 		}
 	}
 	comps := componentsByName(assigned)
+	needReload := false
 	for _, entry := range pending {
-		act, needed, err := p.pendingAction(ctx, comps[entry.Component], entry)
+		act, verdict, err := p.pendingAction(ctx, comps[entry.Component], entry)
 		if err != nil {
 			return fmt.Errorf("unable to check pending %v of %v: %w", entry.Action, entry.Service, err)
 		}
-		if !needed {
+		if verdict == pendingSettled {
 			actionPlan.Settle(entry.Service)
+		}
+		if verdict != pendingRun {
 			continue
 		}
 		// whatever the plan does anyway wins, except that a reload doesn't replace a restart
@@ -66,6 +77,7 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 			return t != actions.ActionReload || act.Todo == actions.ActionReload
 		})
 		if covered {
+			needReload = needReload || act.Todo != actions.ActionStop
 			continue
 		}
 		log.Info("retrying unfinished service action", "service", entry.Service, "action", entry.Action)
@@ -73,9 +85,22 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 			// a bad entry must not block every later plan
 			log.Warn("dropping invalid pending service action", "service", entry.Service, "action", entry.Action, "error", err)
 			actionPlan.Settle(entry.Service)
+			continue
 		}
+		needReload = needReload || act.Todo != actions.ActionStop
 	}
-	return nil
+	// the run that wrote the files may have ended before systemd loaded them
+	reloads := slices.ContainsFunc(actionPlan.Steps(), func(a actions.Action) bool {
+		return a.Todo == actions.ActionReload && a.Target.Kind == components.ResourceTypeHost
+	})
+	if !needReload || reloads {
+		return nil
+	}
+	return actionPlan.Add(actions.Action{
+		Todo:   actions.ActionReload,
+		Parent: components.RootComponent,
+		Target: components.Resource{Kind: components.ResourceTypeHost},
+	})
 }
 
 func componentsByName(comps []*components.Component) map[string]*components.Component {
@@ -104,13 +129,13 @@ func findServiceManifest(comp *components.Component, service string) (manifests.
 	return manifests.ServiceManifest{}, false
 }
 
-// pendingAction rebuilds the action of a pending entry and reports whether it still has to run.
+// pendingAction rebuilds the action of a pending entry and decides whether it still has to run.
 // comp is nil if the component is no longer assigned to this host.
-func (p *Planner) pendingAction(ctx context.Context, comp *components.Component, entry plan.PendingService) (actions.Action, bool, error) {
+func (p *Planner) pendingAction(ctx context.Context, comp *components.Component, entry plan.PendingService) (actions.Action, pendingVerdict, error) {
 	var none actions.Action
 	index := slices.IndexFunc(retryableActions, func(t actions.ActionType) bool { return t.String() == entry.Action })
 	if index < 0 || entry.Service == "" || entry.Component == "" {
-		return none, false, nil
+		return none, pendingSettled, nil
 	}
 	todo := retryableActions[index]
 
@@ -122,23 +147,23 @@ func (p *Planner) pendingAction(ctx context.Context, comp *components.Component,
 		sm, hasManifest = findServiceManifest(comp, entry.Service)
 	}
 	if hasManifest && sm.State == manifests.ServiceStateInert {
-		return none, false, nil
+		return none, pendingSettled, nil
 	}
 	if todo != actions.ActionStop && !hasResource && !hasManifest {
-		return none, false, nil
+		return none, pendingSettled, nil
 	}
 
 	live, err := p.Host.GetService(ctx, entry.Service)
 	if errors.Is(err, services.ErrServiceNotFound) {
 		live = &services.Service{Name: entry.Service, State: services.StateInactive}
 	} else if err != nil {
-		return none, false, err
+		return none, pendingSettled, err
 	}
 	running := live.State == services.StateActive || live.State == services.StateActivating || live.State == services.StateReloading
 
 	if todo == actions.ActionStop {
 		if (hasManifest && sm.CanStart()) || !running {
-			return none, false, nil
+			return none, pendingSettled, nil
 		}
 		act := actions.Action{
 			Todo:   todo,
@@ -156,38 +181,48 @@ func (p *Planner) pendingAction(ctx context.Context, comp *components.Component,
 		if entry.UntilState != "" {
 			act = act.With(actions.WithServiceUntilState(entry.UntilState))
 		}
-		return act, true, nil
+		return act, pendingRun, nil
 	}
 
+	if (hasManifest && sm.IsOneshot()) || live.Type == "oneshot" {
+		// restarting would kill a job that is still running
+		if live.State == services.StateActivating || live.State == services.StateDeactivating {
+			return none, pendingHold, nil
+		}
+		// a finished job leaves no usable timestamp, so only a failed unit shows it has to run again
+		if !entry.AttemptedAt.IsZero() && live.State != services.StateFailed {
+			return none, pendingSettled, nil
+		}
+	}
 	switch todo {
 	case actions.ActionStart:
 		if live.State == services.StateActive || (hasManifest && !sm.CanStart()) {
-			return none, false, nil
+			return none, pendingSettled, nil
 		}
 	case actions.ActionRestart:
 		// it became active after we asked for the restart, so systemd finished the job on its own
 		if live.State == services.StateActive && !entry.AttemptedAt.IsZero() && live.ActiveSince.After(entry.AttemptedAt) {
-			return none, false, nil
+			return none, pendingSettled, nil
 		}
 	case actions.ActionReload:
 		// only a running service can be reloaded, anything else reads the new files when it starts
 		if !running {
-			return none, false, nil
+			return none, pendingSettled, nil
 		}
 	}
 
 	if !hasResource {
 		act, err := getServiceManifestAction(sm, comp, todo)
-		return act, true, err
+		return act, pendingRun, err
 	}
 	act, err := resourceActionWithMetadata(res, comp, todo)
 	if err != nil {
-		return none, false, err
+		return none, pendingSettled, err
 	}
 	if hasManifest {
 		act = applyServiceManifestAction(act, sm)
 	}
-	return act, true, nil
+	return act, pendingRun, nil
 }
 
 // AddImagePulls records which images the services the plan (re)starts need

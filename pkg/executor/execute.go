@@ -77,6 +77,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			e.OnStep(steps, plan.Size(), v)
 		}
 		var err error
+		attempted := false
 		if startsContainers(v) {
 			err = pullErrors[v.Target.Service()]
 		}
@@ -84,11 +85,15 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			if e.Tracker != nil && isServiceStep(v) {
 				e.Tracker.ServiceAttempted(ctx, v)
 			}
+			attempted = true
 			err = e.executeAction(ctx, v)
 		}
 		if err != nil {
 			if !isServiceStep(v) {
 				return steps, errors.Join(append(failures, err)...)
+			}
+			if e.Tracker != nil && attempted {
+				e.Tracker.ServiceFailed(ctx, v, err)
 			}
 			log.Warn("service action failed", "service", v.Target.Service(), "action", v.Todo, "error", err)
 			failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: err})

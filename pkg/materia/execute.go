@@ -63,10 +63,6 @@ func (m *Materia) Execute(ctx context.Context, aplan *plan.Plan) (ExecutionRepor
 	if aErr, ok := errors.AsType[*executor.FinalStateUnhealthyError](err); ok {
 		rollbackErr = &NeedRollbackTypeError{aErr}
 	}
-	// an image that can't be pulled would have left the service unhealthy
-	if aErr, ok := errors.AsType[*executor.ImagePullError](err); ok {
-		rollbackErr = &NeedRollbackTypeError{aErr}
-	}
 	if m.Rollback && rollbackErr != nil {
 		report.Error = rollbackErr
 		return report, rollbackErr

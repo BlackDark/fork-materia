@@ -16,6 +16,7 @@ import (
 type ServiceTracker interface {
 	ServiceAttempted(context.Context, actions.Action)
 	ServiceSucceeded(context.Context, actions.Action)
+	ServiceFailed(context.Context, actions.Action, error)
 }
 
 type ServiceActionError struct {
@@ -29,19 +30,6 @@ func (e *ServiceActionError) Error() string {
 }
 
 func (e *ServiceActionError) Unwrap() error {
-	return e.Err
-}
-
-// ImagePullError means a service was left alone because its new image couldn't be fetched
-type ImagePullError struct {
-	Err error
-}
-
-func (e *ImagePullError) Error() string {
-	return e.Err.Error()
-}
-
-func (e *ImagePullError) Unwrap() error {
 	return e.Err
 }
 
@@ -71,7 +59,7 @@ func (e *Executor) pullImages(ctx context.Context, p *plan.Plan) map[string]erro
 				results[key] = err
 			}
 			if err != nil {
-				failed[service] = errors.Join(failed[service], &ImagePullError{err})
+				failed[service] = errors.Join(failed[service], err)
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package materia
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,8 +12,10 @@ import (
 	"charm.land/log/v2"
 	"github.com/BurntSushi/toml"
 	"primamateria.systems/materia/pkg/actions"
+	"primamateria.systems/materia/pkg/executor"
 	"primamateria.systems/materia/pkg/plan"
 	"primamateria.systems/materia/pkg/planner"
+	"primamateria.systems/materia/pkg/services"
 )
 
 const pendingServicesFile = "pending-services.toml"
@@ -96,6 +99,24 @@ func (s *pendingServices) ServiceSucceeded(ctx context.Context, a actions.Action
 	// a stop that precedes a restart or start of the same service leaves that one pending
 	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
 		delete(s.entries, record.Service)
+		s.update(ctx)
+	}
+}
+
+// ServiceFailed forgets the attempt if systemd never ran the job, such as on a failed dependency.
+// After a timeout or a failed unit the job did run, or still does.
+func (s *pendingServices) ServiceFailed(ctx context.Context, a actions.Action, err error) {
+	_, unhealthy := errors.AsType[*executor.ServiceUnhealthyError](err)
+	if unhealthy || errors.Is(err, services.ErrOperationTimedOut) || ctx.Err() != nil {
+		return
+	}
+	record, ok := planner.PendingFromAction(a)
+	if !ok {
+		return
+	}
+	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
+		entry.AttemptedAt = time.Time{}
+		s.entries[record.Service] = entry
 		s.update(ctx)
 	}
 }

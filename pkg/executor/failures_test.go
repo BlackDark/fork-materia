@@ -2,12 +2,14 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"primamateria.systems/materia/pkg/actions"
 	"primamateria.systems/materia/pkg/components"
+	"primamateria.systems/materia/pkg/containers"
 	"primamateria.systems/materia/pkg/mocks"
 	"primamateria.systems/materia/pkg/plan"
 	"primamateria.systems/materia/pkg/services"
@@ -36,4 +38,21 @@ func TestExecute_FailedStopKeepsTheFilesInPlace(t *testing.T) {
 
 	_, err := (&Executor{host: hm}).Execute(context.Background(), p)
 	require.ErrorIs(t, err, services.ErrOperationTimedOut)
+}
+
+func TestExecute_DoesNotStopAServiceWhoseImageCantBePulled(t *testing.T) {
+	unit := components.Resource{Path: "a.service", HostObject: "a.service", Parent: "hello", Kind: components.ResourceTypeUnit}
+	p := plan.NewPlan()
+	require.NoError(t, p.Add(actions.Action{Todo: actions.ActionStop, Parent: "hello", Target: unit, Priority: 1}))
+	require.NoError(t, p.Add(actions.Action{Todo: actions.ActionStart, Parent: "hello", Target: unit, Priority: 5}))
+	image := containers.ImagePull{Image: "registry.test/a:2", Policy: "missing"}
+	p.AddImagePull("a.service", image)
+
+	// no ApplyService is expected, so the mock fails the test if the service is touched
+	hm := mocks.NewMockHostManager(t)
+	gatewayTimeout := errors.New("504 gateway timeout")
+	hm.EXPECT().PullImage(mock.Anything, image).Return(gatewayTimeout)
+
+	_, err := (&Executor{host: hm}).Execute(context.Background(), p)
+	require.ErrorIs(t, err, gatewayTimeout)
 }

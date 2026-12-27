@@ -142,7 +142,7 @@ Enables `rollback` mode for the `update` command. When this is enabled, Materia 
 
 This feature currently works with the `git` and `oci` sources. When rolling back, Materia will checkout whatever commit the local repository cache was on before the most recent sync.
 
-The setting value will determine what health check system to use. Currently the only supported option is "service": Materia will rollback if a service state change causes the service to enter the `failed` state or if the final service check reports a different state than expected. An image that can't be pulled counts as a failure too.
+The setting value will determine what health check system to use. Currently the only supported option is "service": Materia will rollback if a service state change causes the service to enter the `failed` state or if the final service check reports a different state than expected. A failed image pull does not trigger a rollback: the service keeps running its old container and is retried by the next `update`.
 
 Materia rolls back to the source revisions of the last successful run, as recorded in the output directory. If there is none, it uses the revisions from before the current sync. There is no rollback if the current revision was already applied successfully.
 
