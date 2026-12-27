@@ -39,6 +39,8 @@ type fakeHost struct {
 	failPull  map[string]error
 	// crashes holds the images whose service exits right after systemd reports it started
 	crashes map[string]bool
+	// unsteady holds the images whose service fails the final check although it reads as active
+	unsteady map[string]bool
 	// onApply runs when a service job is requested
 	onApply func(call string)
 	calls   []string
@@ -100,6 +102,9 @@ func (f *fakeHost) GetService(_ context.Context, name string) (*services.Service
 }
 
 func (f *fakeHost) WaitUntilState(_ context.Context, name string, state services.ServiceState, _ int) error {
+	if f.unsteady[f.running[name]] {
+		return services.ErrStateChangeFailed
+	}
 	// a crash looping unit is momentarily active, which satisfies the check
 	if unit, ok := f.units[name]; state == services.StateInternalWildcard || ok && (unit.State == state || unit.NRestarts > 0) {
 		return nil
@@ -143,6 +148,7 @@ func newRetryEnv(t *testing.T) *retryEnv {
 		failApply:               map[string]error{},
 		failPull:                map[string]error{},
 		crashes:                 map[string]bool{},
+		unsteady:                map[string]bool{},
 	}
 	upstream := newGitUpstream(t)
 	e := &retryEnv{t: t, host: host, upstream: upstream, m: newGitMateria(t, host, upstream)}

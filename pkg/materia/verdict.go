@@ -72,10 +72,8 @@ func sortFailures(err error, components map[string]string) (failures []serviceFa
 			}
 			failures = append(failures, f)
 		case *executor.FinalStateUnhealthyError:
-			for service, state := range e.Actual {
-				if state != e.Expected[service] {
-					failures = append(failures, serviceFailure{service: service, component: components[service], unhealthy: e})
-				}
+			for _, service := range e.Failed {
+				failures = append(failures, serviceFailure{service: service, component: components[service], unhealthy: e})
 			}
 		default:
 			fatal = true
