@@ -127,7 +127,9 @@ func deferBackedOff(actionPlan *plan.Plan, pending []plan.PendingService, now ti
 	for _, entry := range pending {
 		content := actionPlan.Fingerprint(entry.Component)
 		reverted := entry.HeldBack && content == ""
-		if reverted || !entry.NextAttempt.After(now) || content != "" && content != entry.Content {
+		// files that are about to be written need their services to follow, unless those files are being held back
+		written := content != "" && (content != entry.Content || !entry.BlocksComponent)
+		if reverted || written || !entry.NextAttempt.After(now) {
 			continue
 		}
 		waiting[entry.Service] = true
@@ -252,19 +254,26 @@ func (p *Planner) pendingAction(ctx context.Context, comp *components.Component,
 			return none, pendingSettled, nil
 		}
 	}
-	// still crash looping: it may look active right now, and only a restart does anything then
-	crashing := entry.Unsettled && live.NRestarts > 0
-	if crashing && todo == actions.ActionStart {
-		todo = actions.ActionRestart
+	// systemd may have finished the job without anyone seeing whether the service stayed up
+	unverified := entry.Unverified && !entry.AttemptedAt.IsZero()
+	if unverified {
+		switch {
+		case live.NRestarts > 0:
+			// it crashed since, and may only look active right now
+			todo = actions.ActionRestart
+		case live.State == services.StateActive && (todo == actions.ActionStart || live.ActiveSince.After(entry.AttemptedAt)):
+			// starting a running unit does nothing but has it watched again
+			todo = actions.ActionStart
+		}
 	}
 	switch todo {
 	case actions.ActionStart:
-		if live.State == services.StateActive || (hasManifest && !sm.CanStart()) {
+		if !unverified && live.State == services.StateActive || (hasManifest && !sm.CanStart() && live.State != services.StateActive) {
 			return none, pendingSettled, nil
 		}
 	case actions.ActionRestart:
 		// it became active after we asked for the restart, so systemd finished the job on its own
-		if !crashing && live.State == services.StateActive && !entry.AttemptedAt.IsZero() && live.ActiveSince.After(entry.AttemptedAt) {
+		if !unverified && live.State == services.StateActive && !entry.AttemptedAt.IsZero() && live.ActiveSince.After(entry.AttemptedAt) {
 			return none, pendingSettled, nil
 		}
 	case actions.ActionReload:

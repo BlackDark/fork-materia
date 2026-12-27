@@ -62,6 +62,15 @@ func (s *pendingServices) list() []plan.PendingService {
 	return result
 }
 
+// failed returns the services whose action has already failed
+func (s *pendingServices) failed() map[string]bool {
+	result := make(map[string]bool)
+	for service, entry := range s.entries {
+		result[service] = entry.Attempts > 0
+	}
+	return result
+}
+
 func (s *pendingServices) save(ctx context.Context) error {
 	if len(s.entries) == 0 {
 		return s.m.Output.Remove(ctx, pendingServicesFile)
@@ -88,6 +97,10 @@ func (s *pendingServices) ServiceAttempted(ctx context.Context, a actions.Action
 	entry, ok := s.entries[record.Service]
 	if ok && entry.Action == record.Action {
 		entry.AttemptedAt = time.Now()
+		// recorded before the job runs, as materia can be stopped before it sees the service stay up
+		if executor.NeedsSettling(a) && s.m.Config != nil && s.m.Config.ServicesConfig.Settle > 0 {
+			entry.Unverified = true
+		}
 		s.entries[record.Service] = entry
 		s.update(ctx)
 	}
@@ -166,19 +179,6 @@ func (s *pendingServices) ServiceHeld(ctx context.Context, a actions.Action) {
 	}
 }
 
-// ServiceUnsettled remembers that the service came up and then crashed, so seeing it active proves nothing
-func (s *pendingServices) ServiceUnsettled(ctx context.Context, a actions.Action) {
-	record, ok := planner.PendingFromAction(a)
-	if !ok {
-		return
-	}
-	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
-		entry.Unsettled = true
-		s.entries[record.Service] = countFailure(entry)
-		s.update(ctx)
-	}
-}
-
 // recordPendingServices persists what the plan is going to do to services before any of it happens
 func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pendingServices, error) {
 	pending, err := m.loadPendingServices(ctx)
@@ -196,12 +196,15 @@ func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pen
 		if record, ok := planner.PendingFromAction(step); ok {
 			// the last action of a service is the one that has to happen
 			previous, known := pending.entries[record.Service]
-			record.Unsettled = previous.Unsettled
+			record.Unverified = previous.Unverified
 			record.Content = p.Fingerprint(record.Component)
 			// a change to the component is a new attempt at it
 			if record.Content == "" || record.Content == previous.Content {
 				record.Content = previous.Content
 				record.Attempts, record.FirstFailure, record.NextAttempt = previous.Attempts, previous.FirstFailure, previous.NextAttempt
+				if previous.Unverified {
+					record.AttemptedAt = previous.AttemptedAt
+				}
 			}
 			pending.unrecorded[record.Service] = !known || previous.HeldBack
 			pending.entries[record.Service] = record

@@ -39,6 +39,8 @@ type fakeHost struct {
 	failPull  map[string]error
 	// crashes holds the images whose service exits right after systemd reports it started
 	crashes map[string]bool
+	// onApply runs when a service job is requested
+	onApply func(call string)
 	calls   []string
 }
 
@@ -50,6 +52,9 @@ func (f *fakeHost) ApplyService(_ context.Context, name string, action services.
 		return f.reload()
 	}
 	f.calls = append(f.calls, action.String()+" "+name)
+	if f.onApply != nil {
+		f.onApply(action.String() + " " + name)
+	}
 	if err := f.failApply[name]; err != nil {
 		// a timed out job is still running and leaves the old process up
 		if !errors.Is(err, services.ErrOperationTimedOut) {

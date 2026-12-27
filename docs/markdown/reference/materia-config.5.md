@@ -144,11 +144,13 @@ This feature currently works with the `git` and `oci` sources. When rolling back
 
 The setting value will determine what health check system to use. Currently the only supported option is "service": Materia will rollback if a service state change causes the service to enter the `failed` state or if the final service check reports a different state than expected. A failed image pull does not trigger a rollback: the service keeps running its old container and is retried by the next `update`.
 
-Materia rolls back to the source revisions of the last successful run, as recorded in the output directory. If there is none, it uses the revisions from before the current sync. There is no rollback if the current revision was already applied successfully.
+Materia rolls back to the source revisions that were last applied, as recorded in the output directory. If there are none, it uses the revisions from before the current sync. There is no rollback if the current revision was already applied successfully.
+
+A revision counts as applied when everything the run changed worked, even if other components were held back, waiting, or failing without having been changed. A run that changed nothing only counts if nothing is left to do. For the same reason there is no rollback for a failure in a component the run did not change, unless the run changed nothing at all and the service had not failed before.
 
 An `update` that was rolled back exits with a non-zero exit code.
 
-The rolled back revision is recorded in `MATERIA_OUTPUT_DIR`/`held-revision.toml`. While the source still points at it, **materia** stays on the revision it rolled back to: files that drifted are still corrected and pending service actions are still retried, and an `update` exits with 0 and logs a warning with the held revision and the next retry. The held revision is tried again after 1 hour, then after a wait that doubles up to 24 hours, so that a passing cause does not need a new commit. A new revision ends the hold at once, and so does `materia retry`. `materia validate` always looks at the newest revision.
+The rolled back revision is recorded in `MATERIA_OUTPUT_DIR`/`held-revision.toml`. While the source still points at it, **materia** stays on the revision it rolled back to: files that drifted are still corrected and pending service actions are still retried, and an `update` exits with 0 and logs a warning with the held revision and the next retry. The held revision is tried again after 1 hour, then after a wait that doubles up to 24 hours, so that a passing cause does not need a new commit. A new revision ends the hold at once, and so does `materia retry`. If **materia** can no longer get back to the revision it wants to stay on, it logs an error and applies the current one. `materia validate` always looks at the newest revision.
 
 Valid options: "service".
 

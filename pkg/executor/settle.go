@@ -19,8 +19,8 @@ type settleWatch struct {
 	restarts int
 }
 
-// needsSettling reports whether the action brings up a service that is expected to keep running
-func needsSettling(a actions.Action) bool {
+// NeedsSettling reports whether the action brings up a service that is expected to keep running
+func NeedsSettling(a actions.Action) bool {
 	if !startsContainers(a) {
 		return false
 	}

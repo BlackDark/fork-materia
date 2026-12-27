@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"charm.land/log/v2"
-	"primamateria.systems/materia/pkg/executor"
 	"primamateria.systems/materia/pkg/plan"
 )
 
@@ -25,7 +24,9 @@ type ExecutionReport struct {
 	Timestamp      time.Time
 	StepsCompleted int
 	TotalSteps     int
-	Error          error
+	// Applied reports whether the source revision is safe to roll back to, nil to go by Error
+	Applied *bool
+	Error   error
 }
 
 // Execute always returns StepsCompleted in its ExecutionReport, even if it errors out
@@ -46,24 +47,24 @@ func (m *Materia) Execute(ctx context.Context, aplan *plan.Plan) (ExecutionRepor
 	if err != nil {
 		return ExecutionReport{Timestamp: startTime, TotalSteps: aplan.Size(), Error: err}, err
 	}
+	failedBefore := pending.failed()
 	m.Executor.Tracker = pending
 	defer func() { m.Executor.Tracker = nil }()
 
 	steps, err := m.Executor.Execute(ctx, aplan)
+	result := judge(aplan, err, failedBefore, len(pending.entries) > 0)
+	// an interrupted run has not verified anything
+	applied := result.applied && ctx.Err() == nil
 	report := ExecutionReport{
 		Timestamp:      startTime,
 		StepsCompleted: steps,
 		TotalSteps:     aplan.Size(),
+		Applied:        &applied,
 	}
 
-	var rollbackErr error
-	if aErr, ok := errors.AsType[*executor.ServiceUnhealthyError](err); ok {
-		rollbackErr = &NeedRollbackTypeError{aErr}
-	}
-	if aErr, ok := errors.AsType[*executor.FinalStateUnhealthyError](err); ok {
-		rollbackErr = &NeedRollbackTypeError{aErr}
-	}
-	if m.Rollback && rollbackErr != nil {
+	if m.Rollback && result.rollback != nil {
+		rollbackErr := &NeedRollbackTypeError{result.rollback}
+		applied = false
 		report.Error = rollbackErr
 		return report, rollbackErr
 	}

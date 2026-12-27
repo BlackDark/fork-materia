@@ -65,7 +65,11 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 		}
 		reports = append(reports, newRep)
 	}
-	successful := report.Error == nil && !p.Deferred()
+	applied := report.Error == nil && !p.Deferred()
+	if report.Applied != nil {
+		applied = *report.Applied
+	}
+	successful := applied && report.Error == nil && !p.Deferred()
 	execOutput := executionOutput{
 		Timestamp: report.Timestamp,
 
@@ -96,67 +100,89 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 		return fmt.Errorf("failed to encode output to TOML: %w", err)
 	}
 	err = m.saveOutput(ctx, "lastrun", content.Bytes())
-	if successful {
-		err = errors.Join(err, m.saveApplied(ctx, revisions))
+	if applied {
+		err = errors.Join(err, m.saveApplied(ctx, appliedDocument{report.Timestamp, revisions}))
 	}
 	return err
 }
 
-// LastAppliedRevisions returns the source revisions of the most recent successful execution.
-// It is empty if no saved execution is known to have succeeded.
+// LastAppliedRevisions returns the source revisions that were last applied successfully.
+// It is empty if none are known to have been.
 func (m *Materia) LastAppliedRevisions(ctx context.Context) (map[string]string, error) {
 	// kept apart from the run files, as enough failed runs rotate the last successful one away
-	if exists, err := m.Output.Exists(ctx, appliedFile); err != nil {
+	applied, err := m.loadApplied(ctx)
+	if err != nil {
 		return nil, err
-	} else if exists {
-		data, err := m.Output.Get(ctx, appliedFile)
-		if err != nil {
-			return nil, err
-		}
-		var applied appliedDocument
-		if _, err := toml.Decode(string(data), &applied); err == nil && len(applied.SourceRevisions) > 0 {
-			return applied.SourceRevisions, nil
-		} else if err != nil {
-			log.Warnf("ignoring unreadable file %v: %v", appliedFile, err)
-		}
 	}
+	run, err := m.lastSuccessfulRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// an older version only writes run files, so after a downgrade those are the newer record
+	if run.Timestamp.After(applied.AppliedAt) || len(applied.SourceRevisions) == 0 {
+		return run.SourceRevisions, nil
+	}
+	return applied.SourceRevisions, nil
+}
+
+// lastSuccessfulRun is empty if no saved execution is known to have succeeded
+func (m *Materia) lastSuccessfulRun(ctx context.Context) (savedRun, error) {
 	for i := 0; ; i++ {
 		path := outputPath("lastrun", i)
 		exists, err := m.Output.Exists(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return nil, nil
+		if err != nil || !exists {
+			return savedRun{}, err
 		}
 		data, err := m.Output.Get(ctx, path)
 		if err != nil {
-			return nil, err
+			return savedRun{}, err
 		}
-		// only decode what's needed, so the format of the plan doesn't matter
-		var run struct {
-			Successful      bool              `toml:"successful"`
-			SourceRevisions map[string]string `toml:"source_revisions"`
-		}
+		var run savedRun
 		if _, err := toml.Decode(string(data), &run); err != nil {
 			log.Warnf("skipping unreadable run file %v: %v", path, err)
 			continue
 		}
 		if run.Successful && len(run.SourceRevisions) > 0 {
-			return run.SourceRevisions, nil
+			return run, nil
 		}
 	}
+}
+
+// savedRun is only what's needed of a run file, so the format of the plan doesn't matter
+type savedRun struct {
+	Timestamp       time.Time         `toml:"timestamp"`
+	Successful      bool              `toml:"successful"`
+	SourceRevisions map[string]string `toml:"source_revisions"`
 }
 
 const appliedFile = "last-applied.toml"
 
 type appliedDocument struct {
+	AppliedAt       time.Time         `toml:"applied_at"`
 	SourceRevisions map[string]string `toml:"source_revisions"`
 }
 
-func (m *Materia) saveApplied(ctx context.Context, revisions map[string]string) error {
+func (m *Materia) loadApplied(ctx context.Context) (appliedDocument, error) {
+	var none appliedDocument
+	exists, err := m.Output.Exists(ctx, appliedFile)
+	if err != nil || !exists {
+		return none, err
+	}
+	data, err := m.Output.Get(ctx, appliedFile)
+	if err != nil {
+		return none, err
+	}
+	var applied appliedDocument
+	if _, err := toml.Decode(string(data), &applied); err != nil {
+		log.Warnf("ignoring unreadable file %v: %v", appliedFile, err)
+		return none, nil
+	}
+	return applied, nil
+}
+
+func (m *Materia) saveApplied(ctx context.Context, applied appliedDocument) error {
 	content := bytes.NewBuffer([]byte{})
-	if err := toml.NewEncoder(content).Encode(appliedDocument{revisions}); err != nil {
+	if err := toml.NewEncoder(content).Encode(applied); err != nil {
 		return err
 	}
 	return m.Output.Install(ctx, appliedFile, content.Bytes())

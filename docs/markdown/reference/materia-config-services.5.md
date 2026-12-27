@@ -36,7 +36,7 @@ Defaults to `30`. `0` turns the check off.
 
 How long, in seconds, a started or restarted service has to stay up. After the last service action **materia** waits this long once, for all of them together, and then fails every service that systemd restarted in the meantime or that is no longer active. A failed service is rolled back if rollback is enabled, and otherwise retried by the next run. Oneshot services (the manifest's `Oneshot` setting or a `Type=oneshot` unit) are not checked, and neither are reloads.
 
-A single automatic restart within the window counts as a failure, even if the service then stays up. A service that only comes up within `rollback.grace_period` is checked from the moment it recovered.
+If **materia** is stopped before the window closes, the next run checks the service again without restarting it, unless it has crashed since. A single automatic restart within the window counts as a failure, even if the service then stays up. A service that only comes up within `rollback.grace_period` is checked from the moment it recovered.
 
 #### `MATERIA_SERVICES__DRYRUN_QUADLETS`/**services.dryrun_quadlets**
 

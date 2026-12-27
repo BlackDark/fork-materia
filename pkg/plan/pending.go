@@ -27,8 +27,8 @@ type PendingService struct {
 	Content string `toml:"content,omitempty"`
 	// BlocksComponent is set when the files of the component wait for this service's image
 	BlocksComponent bool `toml:"blocks_component,omitempty"`
-	// Unsettled is set when the service came up and did not stay up
-	Unsettled bool `toml:"unsettled,omitempty"`
+	// Unverified is set from the moment a start is attempted until the service has stayed up
+	Unverified bool `toml:"unverified,omitempty"`
 }
 
 // Settle marks a pending action of the service as no longer needed

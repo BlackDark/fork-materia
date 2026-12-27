@@ -37,14 +37,14 @@ type ServiceTracker interface {
 	ServiceFailed(context.Context, actions.Action, error)
 	// ServiceHeld is told about a service action that was skipped because its component is held back
 	ServiceHeld(context.Context, actions.Action)
-	// ServiceUnsettled is told about a service that came up and did not stay up
-	ServiceUnsettled(context.Context, actions.Action)
 }
 
 type ServiceActionError struct {
 	Service string
-	Action  actions.ActionType
-	Err     error
+	// Component is the one the service belongs to
+	Component string
+	Action    actions.ActionType
+	Err       error
 }
 
 func (e *ServiceActionError) Error() string {

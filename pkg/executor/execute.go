@@ -82,6 +82,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	for _, v := range all[:cut] {
 		// files and volumes must not change underneath a service that didn't stop
 		if stopFailed && !isServiceStep(v) {
+			failures = append(failures, errors.New("not changing any more files after a failed stop"))
 			break
 		}
 		if held[v.Parent] {
@@ -97,7 +98,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 				if e.Tracker != nil {
 					e.Tracker.ServiceFailed(ctx, v, err)
 				}
-				failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: err})
+				failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Component: v.Parent, Action: v.Todo, Err: err})
 			}
 			continue
 		}
@@ -109,7 +110,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 		}
 		var err error
 		restartsBefore := 0
-		watch := e.settle > 0 && needsSettling(v)
+		watch := e.settle > 0 && NeedsSettling(v)
 		if pullErr := pullErrors[v.Target.Service()]; pullErr != nil && startsContainers(v) {
 			err = &ImagePullError{Err: pullErr}
 		}
@@ -133,7 +134,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 				e.Tracker.ServiceFailed(ctx, v, err)
 			}
 			log.Warn("service action failed", "service", v.Target.Service(), "action", v.Todo, "error", err)
-			failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: err})
+			failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Component: v.Parent, Action: v.Todo, Err: err})
 			delete(lastAction, v.Target.Service())
 			stopFailed = stopFailed || v.Todo == actions.ActionStop
 			if ctx.Err() != nil {
@@ -213,10 +214,10 @@ func (e *Executor) checkServices(ctx context.Context, watched map[string]settleW
 				continue
 			}
 			if e.Tracker != nil {
-				e.Tracker.ServiceUnsettled(ctx, action)
+				e.Tracker.ServiceFailed(ctx, action, err)
 			}
 			log.Warn("service did not stay up", "service", name, "action", action.Todo, "error", err)
-			failures = append(failures, &ServiceActionError{Service: name, Action: action.Todo, Err: err})
+			failures = append(failures, &ServiceActionError{Service: name, Component: action.Parent, Action: action.Todo, Err: err})
 			delete(lastAction, name)
 			delete(expectedServices, name)
 		}
