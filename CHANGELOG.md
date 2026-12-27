@@ -52,6 +52,18 @@ Best effort list of major changes and bugfixes
 - bugfix/rework: component overrides and extensions work as described
 - bugfix: services no longer tracked only get removed if they're running
 
+## [0.10.0-fork.3](https://github.com/BlackDark/fork-materia/compare/v0.10.0-fork.2...v0.10.0-fork.3) (2026-12-27)
+
+
+### Features
+
+* add source file lock ([b61fe0e](https://github.com/BlackDark/fork-materia/commit/b61fe0e705ef99f326c1e31c77a1c8b7d63f0799))
+
+
+### Bug Fixes
+
+* **update:** retry service actions that failed or never ran ([#18](https://github.com/BlackDark/fork-materia/issues/18)) ([b8b2e26](https://github.com/BlackDark/fork-materia/commit/b8b2e26ef00009cf0a2dca5366b4c9ddb332dcc5))
+
 ## [0.10.0-fork.2](https://github.com/BlackDark/fork-materia/compare/v0.10.0-fork.1...v0.10.0-fork.2) (2026-12-21)
 
 
