@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"time"
 
 	"charm.land/log/v2"
 	"github.com/BurntSushi/toml"
+	"primamateria.systems/materia/pkg/source"
 )
 
 const holdFile = "held-revision.toml"
@@ -79,8 +79,9 @@ func (m *Materia) HoldRevision(ctx context.Context, revisions, applied map[strin
 	return m.Output.Install(ctx, holdFile, content.Bytes())
 }
 
-// ApplyHold moves freshly synced sources back to the applied revisions while they still point at a held one
-func (m *Materia) ApplyHold(ctx context.Context) error {
+// ApplyHold moves freshly synced sources back to the applied revisions while they still point at a held one.
+// If that can't be done the current revisions are used, as managing the host comes first.
+func (m *Materia) ApplyHold(ctx context.Context, opts *source.SyncOpts) error {
 	if !m.Rollback {
 		return nil
 	}
@@ -103,19 +104,29 @@ func (m *Materia) ApplyHold(ctx context.Context) error {
 	}
 	log.Warn("not applying rolled back revision, run `materia retry` to force it", "held", hold.Revisions, "staying_on", hold.Applied,
 		"reason", hold.Reason, "attempts", hold.Attempts, "next_retry", hold.NextRetry.Format(time.RFC3339))
-	if err := m.Source.Rollback(ctx, hold.Applied); err != nil {
-		return fmt.Errorf("unable to stay on the applied revision: %w", err)
-	}
-	if err := m.Sync(ctx, nil, true); err != nil {
-		return fmt.Errorf("unable to load the applied sources: %w", err)
+	if err := m.stayOn(ctx, hold.Applied); err != nil {
+		log.Error("unable to stay on the applied revision, using the current one although it was rolled back before", "held", hold.Revisions, "wanted", hold.Applied, "error", err)
+		return m.Sync(ctx, opts, false)
 	}
 	return nil
+}
+
+func (m *Materia) stayOn(ctx context.Context, applied map[string]string) error {
+	if err := m.Source.Rollback(ctx, applied); err != nil {
+		return err
+	}
+	return m.Sync(ctx, nil, true)
 }
 
 // ReleaseHold forgets a held revision once it has been applied after all
 func (m *Materia) ReleaseHold(ctx context.Context) error {
 	hold, err := m.loadHold(ctx)
 	if err != nil || hold == nil || !maps.Equal(m.Revisions(ctx), hold.Revisions) {
+		return err
+	}
+	// something of it has not been seen working yet
+	pending, err := m.loadPendingServices(ctx)
+	if err != nil || len(pending.entries) > 0 {
 		return err
 	}
 	return m.Output.Remove(ctx, holdFile)
