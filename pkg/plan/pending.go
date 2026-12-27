@@ -19,7 +19,14 @@ type PendingService struct {
 	// AttemptedAt is when the action was last handed to systemd, zero if it never was
 	AttemptedAt time.Time `toml:"attempted_at"`
 	// HeldBack is set when the action only exists because of files that were not written
-	HeldBack bool `toml:"held_back,omitempty"`
+	HeldBack     bool      `toml:"held_back,omitempty"`
+	Attempts     int       `toml:"attempts,omitempty"`
+	FirstFailure time.Time `toml:"first_failure"`
+	NextAttempt  time.Time `toml:"next_attempt"`
+	// Content is the Plan.Fingerprint of the component when the action was planned
+	Content string `toml:"content,omitempty"`
+	// BlocksComponent is set when the files of the component wait for this service's image
+	BlocksComponent bool `toml:"blocks_component,omitempty"`
 	// Unsettled is set when the service came up and did not stay up
 	Unsettled bool `toml:"unsettled,omitempty"`
 }

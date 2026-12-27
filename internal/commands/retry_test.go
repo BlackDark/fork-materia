@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -186,6 +187,15 @@ func (e *retryEnv) update() error {
 	return err
 }
 
+// backoffElapsed moves the next attempt of every pending action into the past
+func (e *retryEnv) backoffElapsed() {
+	e.t.Helper()
+	data, err := os.ReadFile(e.pendingFile())
+	require.NoError(e.t, err)
+	past := regexp.MustCompile(`(?m)^(\s*next_attempt = ).*$`).ReplaceAll(data, []byte("${1}2000-01-01T00:00:00Z"))
+	require.NoError(e.t, os.WriteFile(e.pendingFile(), past, 0o644))
+}
+
 func (e *retryEnv) pendingFile() string {
 	return filepath.Join(e.m.OutputDir, "pending-services.toml")
 }
@@ -246,6 +256,7 @@ func TestUpdateRetry_FailedPullNeverRollsBack(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(strings.Join(e.host.calls, "\n"), "Restart b.service"))
 
 	delete(e.host.failPull, "registry.test/a:2")
+	e.backoffElapsed()
 	require.NoError(t, e.update())
 	assert.Equal(t, "registry.test/a:2", e.host.running["a.service"])
 }
@@ -392,6 +403,7 @@ func TestUpdateRetry_CrashAfterStartFailsTheUpdate(t *testing.T) {
 	assert.Contains(t, e.host.calls, "Restart a.service")
 
 	delete(e.host.crashes, "registry.test/a:2")
+	e.backoffElapsed()
 	require.NoError(t, e.update())
 	assert.NoFileExists(t, e.pendingFile())
 }
@@ -463,5 +475,78 @@ func TestUpdateRetry_HeldBackChangeThatIsRevertedRestartsNothing(t *testing.T) {
 
 	assert.NotContains(t, e.host.calls, "Restart a.service")
 	assert.NotContains(t, e.host.calls, "Restart side.service")
+	assert.NoFileExists(t, e.pendingFile())
+}
+
+func TestUpdateRetry_BacksOffUntilTheComponentChanges(t *testing.T) {
+	e := newRetryEnv(t)
+	e.publish("2", "a", "b")
+	e.host.failApply["a.service"] = services.ErrOperationTimedOut
+	require.Error(t, e.update())
+	// the first retry happens on the next run
+	require.Error(t, e.update())
+	data, err := os.ReadFile(e.pendingFile())
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "attempts = 2")
+	assert.Contains(t, string(data), "first_failure = ")
+
+	e.host.calls = nil
+	require.NoError(t, e.update())
+	assert.Empty(t, e.host.calls)
+
+	e.backoffElapsed()
+	require.Error(t, e.update())
+	assert.Contains(t, e.host.calls, "Restart a.service")
+
+	delete(e.host.failApply, "a.service")
+	e.publish("3", "a", "b")
+	e.host.calls = nil
+	require.NoError(t, e.update())
+	assert.Contains(t, e.host.calls, "Restart a.service")
+	assert.NoFileExists(t, e.pendingFile())
+}
+
+func TestUpdateRetry_HeldBackComponentStaysUntouchedWhileWaiting(t *testing.T) {
+	e := newRetryEnv(t)
+	e.publishPair("1")
+	require.NoError(t, e.update())
+	e.publishPair("2")
+	e.host.failPull["registry.test/a:2"] = errors.New("504 gateway timeout")
+	require.Error(t, e.update())
+	require.Error(t, e.update())
+	delete(e.host.failPull, "registry.test/a:2")
+	applied, err := e.m.LastAppliedRevisions(context.Background())
+	require.NoError(t, err)
+
+	// more runs than there are run files kept
+	e.host.calls = nil
+	for range 6 {
+		require.NoError(t, e.update())
+	}
+	require.NoError(t, e.host.reload())
+	assert.Empty(t, e.host.calls)
+	assert.Equal(t, "registry.test/a:1", e.host.loaded["a.service"])
+	stillApplied, err := e.m.LastAppliedRevisions(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, applied, stillApplied)
+
+	e.backoffElapsed()
+	require.NoError(t, e.update())
+	assert.Equal(t, "registry.test/a:2", e.host.running["a.service"])
+	assert.Equal(t, "registry.test/side:2", e.host.running["side.service"])
+}
+
+func TestUpdateRetry_HeldBackChangeRevertedWhileWaitingIsForgottenAtOnce(t *testing.T) {
+	e := newRetryEnv(t)
+	e.publishPair("1")
+	require.NoError(t, e.update())
+	e.publishPair("2")
+	e.host.failPull["registry.test/a:2"] = errors.New("504 gateway timeout")
+	require.Error(t, e.update())
+	require.Error(t, e.update())
+
+	e.publishPair("1")
+	require.NoError(t, e.update())
+
 	assert.NoFileExists(t, e.pendingFile())
 }

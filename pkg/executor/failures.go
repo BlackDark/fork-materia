@@ -12,6 +12,24 @@ import (
 	"primamateria.systems/materia/pkg/plan"
 )
 
+// ImagePullError is why a service was not touched
+type ImagePullError struct {
+	Err error
+	// HeldBack is set if the files of the component were not written either
+	HeldBack bool
+}
+
+func (e *ImagePullError) Error() string {
+	if e.HeldBack {
+		return fmt.Sprintf("component left unchanged: %v", e.Err)
+	}
+	return e.Err.Error()
+}
+
+func (e *ImagePullError) Unwrap() error {
+	return e.Err
+}
+
 // ServiceTracker is told about service actions so unfinished ones can be retried
 type ServiceTracker interface {
 	ServiceAttempted(context.Context, actions.Action)

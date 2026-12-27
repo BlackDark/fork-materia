@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/log/v2"
 	"go.podman.io/podman/v6/pkg/systemd/parser"
@@ -55,6 +56,9 @@ const (
 // AddPendingServices merges the service actions left over from earlier runs into the plan.
 // Those that are not needed anymore are marked as settled.
 func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan, assigned []*components.Component, pending []plan.PendingService) error {
+	// computed first, deferring takes changes out of the plan
+	changed := changedComponents(actionPlan)
+	waiting := deferBackedOff(actionPlan, pending, time.Now())
 	planned := make(map[string][]actions.ActionType)
 	for _, step := range actionPlan.Steps() {
 		if record, ok := PendingFromAction(step); ok {
@@ -63,8 +67,10 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 	}
 	comps := componentsByName(assigned)
 	needReload := false
-	changed := changedComponents(actionPlan)
 	for _, entry := range pending {
+		if waiting[entry.Service] {
+			continue
+		}
 		if entry.HeldBack {
 			// the plan brings the files and their service actions, unless the change was reverted
 			if !changed[entry.Component] {
@@ -111,6 +117,34 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 		Parent: components.RootComponent,
 		Target: components.Resource{Kind: components.ResourceTypeHost},
 	})
+}
+
+// deferBackedOff takes out of the plan what failed too recently to be tried again, and returns those services.
+// A change to the component ends the wait.
+func deferBackedOff(actionPlan *plan.Plan, pending []plan.PendingService, now time.Time) map[string]bool {
+	waiting := make(map[string]bool)
+	blocked := make(map[string]bool)
+	for _, entry := range pending {
+		content := actionPlan.Fingerprint(entry.Component)
+		reverted := entry.HeldBack && content == ""
+		if reverted || !entry.NextAttempt.After(now) || content != "" && content != entry.Content {
+			continue
+		}
+		waiting[entry.Service] = true
+		blocked[entry.Component] = blocked[entry.Component] || entry.BlocksComponent && content != ""
+		log.Warn("waiting before retrying service action", "service", entry.Service, "action", entry.Action,
+			"attempts", entry.Attempts, "first_failure", entry.FirstFailure.Format(time.RFC3339), "next_attempt", entry.NextAttempt.Format(time.RFC3339))
+	}
+	for _, entry := range pending {
+		switch {
+		case blocked[entry.Component]:
+			waiting[entry.Service] = true
+			actionPlan.DeferComponent(entry.Component)
+		case waiting[entry.Service]:
+			actionPlan.DeferService(entry.Component, entry.Service)
+		}
+	}
+	return waiting
 }
 
 // changedComponents returns the components the plan writes or removes something for
