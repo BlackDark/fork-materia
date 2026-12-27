@@ -162,6 +162,57 @@ func (_c *MockSourceManager_Clean_Call) RunAndReturn(run func() error) *MockSour
 	return _c
 }
 
+// CleanAll provides a mock function for the type MockSourceManager
+func (_mock *MockSourceManager) CleanAll(context1 context.Context) error {
+	ret := _mock.Called(context1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CleanAll")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
+		r0 = returnFunc(context1)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSourceManager_CleanAll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CleanAll'
+type MockSourceManager_CleanAll_Call struct {
+	*mock.Call
+}
+
+// CleanAll is a helper method to define mock.On call
+//   - context1 context.Context
+func (_e *MockSourceManager_Expecter) CleanAll(context1 any) *MockSourceManager_CleanAll_Call {
+	return &MockSourceManager_CleanAll_Call{Call: _e.mock.On("CleanAll", context1)}
+}
+
+func (_c *MockSourceManager_CleanAll_Call) Run(run func(context1 context.Context)) *MockSourceManager_CleanAll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSourceManager_CleanAll_Call) Return(err error) *MockSourceManager_CleanAll_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSourceManager_CleanAll_Call) RunAndReturn(run func(context1 context.Context) error) *MockSourceManager_CleanAll_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ComponentExists provides a mock function for the type MockSourceManager
 func (_mock *MockSourceManager) ComponentExists(s string) (bool, error) {
 	ret := _mock.Called(s)

@@ -80,7 +80,7 @@ func newGitMateria(t *testing.T, hm *mocks.MockHostManager, upstream *gitUpstrea
 
 	src, err := gitsource.NewGitSource(&gitsource.Config{URL: upstream.path, LocalRepository: cfg.SourceDir})
 	require.NoError(t, err)
-	sm, err := sourceman.NewSourceManager(&sourceman.SourceManConfig{SourceDir: cfg.SourceDir, RemoteDir: cfg.RemoteDir})
+	sm, err := sourceman.NewSourceManager(&sourceman.SourceManConfig{SourceDir: cfg.SourceDir, RemoteDir: cfg.RemoteDir, LockDir: tmp})
 	require.NoError(t, err)
 	require.NoError(t, sm.AddSource(src, nil, nil, true))
 	m, err := materia.New(context.Background(), cfg, hm, sm)

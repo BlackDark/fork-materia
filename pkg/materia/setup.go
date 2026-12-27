@@ -45,6 +45,7 @@ func NewFromConfig(ctx context.Context, c *MateriaConfig, src source.Source) (*M
 	}
 	smc := &sourceman.SourceManConfig{
 		SourceDir:    c.SourceDir,
+		LockDir:      c.LockConfig.LockDir,
 		SourceSubDir: c.SourceSubpath,
 		RemoteDir:    c.RemoteDir,
 	}
@@ -134,7 +135,7 @@ func SetupDirectories(c *MateriaConfig) error {
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("error creating run dir: %w", err)
 	}
-	if c.LockConfig.LockDir != "" && (c.LockConfig.Type == "" || c.LockConfig.Type == "file") {
+	if c.LockConfig.LockDir != "" {
 		err = os.MkdirAll(c.LockConfig.LockDir, 0o755)
 		if err != nil && !errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("error creating lock dir: %w", err)
