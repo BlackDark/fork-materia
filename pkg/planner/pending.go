@@ -30,6 +30,7 @@ func PendingFromAction(a actions.Action) (plan.PendingService, bool) {
 		return plan.PendingService{}, false
 	}
 	timeout, _ := a.GetServiceTimeout()
+	minTimeout, _ := a.GetServiceMinTimeout()
 	until, _ := a.GetServiceUntilState()
 	return plan.PendingService{
 		Service:    a.Target.Service(),
@@ -38,6 +39,7 @@ func PendingFromAction(a actions.Action) (plan.PendingService, bool) {
 		Resource:   a.Target.Path,
 		HostObject: a.Target.HostObject,
 		Timeout:    timeout,
+		MinTimeout: minTimeout,
 		UntilState: until,
 	}, true
 }
@@ -177,6 +179,9 @@ func (p *Planner) pendingAction(ctx context.Context, comp *components.Component,
 		}
 		if entry.Timeout != 0 {
 			act = act.With(actions.WithServiceTimeout(entry.Timeout))
+		}
+		if entry.MinTimeout != 0 {
+			act = act.With(actions.WithServiceMinTimeout(entry.MinTimeout))
 		}
 		if entry.UntilState != "" {
 			act = act.With(actions.WithServiceUntilState(entry.UntilState))

@@ -3,7 +3,9 @@ package actions
 import "io/fs"
 
 type ActionMetadata struct {
-	ServiceTimeout    *int         `json:"service_timeout,omitempty" toml:"service_timeout,omitempty"`
+	ServiceTimeout *int `json:"service_timeout,omitempty" toml:"service_timeout,omitempty"`
+	// ServiceMinTimeout raises the timeout of the action, unlike ServiceTimeout which replaces it
+	ServiceMinTimeout *int         `json:"service_min_timeout,omitempty" toml:"service_min_timeout,omitempty"`
 	ServiceUntilState *string      `json:"service_until_state,omitempty" toml:"service_until_state,omitempty"`
 	Command           *string      `json:"command,omitempty" toml:"command,omitempty"`
 	VolumeName        *string      `json:"volume_name,omitempty" toml:"volume_name,omitempty"`
@@ -19,6 +21,10 @@ func WithPreviousMode(m fs.FileMode) MetadataOption {
 
 func WithServiceTimeout(seconds int) MetadataOption {
 	return func(md *ActionMetadata) { md.ServiceTimeout = new(seconds) }
+}
+
+func WithServiceMinTimeout(seconds int) MetadataOption {
+	return func(md *ActionMetadata) { md.ServiceMinTimeout = new(seconds) }
 }
 
 func WithOneshotName(name string) MetadataOption {

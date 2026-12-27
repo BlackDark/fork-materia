@@ -26,7 +26,9 @@ Presented in `environmental variable`/**TOML config line option** format.
 
 Defaults to `90`.
 
-How long to wait when starting/stopping systemd services when no service resource timeout is configured.
+How long, in seconds, to wait when starting/stopping systemd services when no service resource timeout is configured.
+
+Some services wait longer than this: pods wait at least 600 seconds, and a container whose `Image=` is a `.image` or `.build` quadlet waits at least as long as that resource's manifest `Timeout`.
 
 #### `MATERIA_SERVICES__DRYRUN_QUADLETS`/**services.dryrun_quadlets**
 

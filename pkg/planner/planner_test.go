@@ -959,8 +959,8 @@ func Test_GenerateServiceActions(t *testing.T) {
 			},
 			validatePlan: func(t *testing.T, a []actions.Action) {
 				assert.Equal(t, 1, len(a))
-				assert.NotNil(t, a[0].Metadata)
-				assert.Equal(t, *a[0].Metadata.ServiceTimeout, 60)
+				assert.Equal(t, 90, a[0].EffectiveTimeout(90))
+				assert.Equal(t, 30, a[0].EffectiveTimeout(30))
 			},
 		},
 		{
@@ -994,8 +994,8 @@ func Test_GenerateServiceActions(t *testing.T) {
 			},
 			validatePlan: func(t *testing.T, a []actions.Action) {
 				assert.Equal(t, 1, len(a), "expected %v steps got %v", 1, len(a))
-				assert.NotNil(t, a[0].Metadata)
-				assert.Equal(t, *a[0].Metadata.ServiceTimeout, 160)
+				assert.Equal(t, 100, a[0].EffectiveTimeout(90))
+				assert.Equal(t, 300, a[0].EffectiveTimeout(300))
 			},
 		},
 
@@ -1135,8 +1135,8 @@ func Test_GenerateServiceActions(t *testing.T) {
 			},
 			validatePlan: func(t *testing.T, a []actions.Action) {
 				assert.Equal(t, 1, len(a))
-				assert.NotNil(t, a[0].Metadata)
-				assert.Equal(t, *a[0].Metadata.ServiceTimeout, 60)
+				assert.Equal(t, 90, a[0].EffectiveTimeout(90))
+				assert.Equal(t, 30, a[0].EffectiveTimeout(30))
 			},
 		},
 		{
@@ -1170,8 +1170,8 @@ func Test_GenerateServiceActions(t *testing.T) {
 			},
 			validatePlan: func(t *testing.T, a []actions.Action) {
 				assert.Equal(t, 1, len(a))
-				assert.NotNil(t, a[0].Metadata)
-				assert.Equal(t, *a[0].Metadata.ServiceTimeout, 160)
+				assert.Equal(t, 100, a[0].EffectiveTimeout(90))
+				assert.Equal(t, 300, a[0].EffectiveTimeout(300))
 			},
 		},
 		{

@@ -14,6 +14,7 @@ type PendingService struct {
 	Resource   string `toml:"resource"`
 	HostObject string `toml:"host_object,omitempty"`
 	Timeout    int    `toml:"timeout,omitempty"`
+	MinTimeout int    `toml:"min_timeout,omitempty"`
 	UntilState string `toml:"until_state,omitempty"`
 	// AttemptedAt is when the action was last handed to systemd, zero if it never was
 	AttemptedAt time.Time `toml:"attempted_at"`
