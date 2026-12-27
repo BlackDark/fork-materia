@@ -56,6 +56,25 @@ Best effort list of major changes and bugfixes
 - bugfix/rework: component overrides and extensions work as described
 - bugfix: services no longer tracked only get removed if they're running
 
+## [0.10.0-fork.4](https://github.com/BlackDark/fork-materia/compare/v0.10.0-fork.3...v0.10.0-fork.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **planner:** honour services.timeout for image, build and pod services ([cb5041a](https://github.com/BlackDark/fork-materia/commit/cb5041afd432787a5cd649690ad73a05214150f1)), refs [#22](https://github.com/BlackDark/fork-materia/issues/22)
+* **plan:** run resource cleanups after service actions ([649ab22](https://github.com/BlackDark/fork-materia/commit/649ab2278246683a85d1dc479fad74ec0fee2d96)), refs [#22](https://github.com/BlackDark/fork-materia/issues/22)
+* **rollback:** don't apply a rolled back revision again right away ([a295606](https://github.com/BlackDark/fork-materia/commit/a295606689072ab9c813dd9add7b606c7481052d)), refs [#21](https://github.com/BlackDark/fork-materia/issues/21) [#22](https://github.com/BlackDark/fork-materia/issues/22)
+* **rollback:** keep a held revision through a passing error ([ccbbe1d](https://github.com/BlackDark/fork-materia/commit/ccbbe1da14d168bf5738276d5fe816f8ace91064))
+* **rollback:** keep managing the host when the revision to stay on changed ([3fe66de](https://github.com/BlackDark/fork-materia/commit/3fe66de6b9d93f2aba879abe0e44a1932ba1347f))
+* **rollback:** record and roll back only what a run has verified ([043b59b](https://github.com/BlackDark/fork-materia/commit/043b59bcc9ee59f4de6cc495445c2ef5bc8b752f))
+* **rollback:** roll back a crash on the retry of an unapplied change ([cff9f9c](https://github.com/BlackDark/fork-materia/commit/cff9f9c69835639ebbe9d57355855c3c022663b5))
+* **rollback:** roll back a failed final check even if the unit reads active ([3668a76](https://github.com/BlackDark/fork-materia/commit/3668a768e7febdfbc5d515be1cb9bf716f859b97))
+* **update:** back off when retrying a service action that keeps failing ([61e52e0](https://github.com/BlackDark/fork-materia/commit/61e52e08d7e113b4c3a871b1c4a60566f1c62399)), refs [#22](https://github.com/BlackDark/fork-materia/issues/22)
+* **update:** check the services before running cleanups ([ddc4c1a](https://github.com/BlackDark/fork-materia/commit/ddc4c1a0c5cb30e5f8c2456392f6c992af6f5586))
+* **update:** end the backoff when a secret gets a new value ([7ccb568](https://github.com/BlackDark/fork-materia/commit/7ccb56863cc58d7f1ac83d888a4929412e2fbe64))
+* **update:** fail services that crash right after they started ([5f0f6cd](https://github.com/BlackDark/fork-materia/commit/5f0f6cd70dce6c3210d070b1562eac4ba19d4d25)), refs [#20](https://github.com/BlackDark/fork-materia/issues/20)
+* **update:** hold a component back when one of its images can't be pulled ([2fd64ad](https://github.com/BlackDark/fork-materia/commit/2fd64ad4630c7c7125e766c3ba6d6e21b99221a2)), refs [#22](https://github.com/BlackDark/fork-materia/issues/22)
+
 ## [0.10.0-fork.3](https://github.com/BlackDark/fork-materia/compare/v0.10.0-fork.2...v0.10.0-fork.3) (2026-12-27)
 
 
