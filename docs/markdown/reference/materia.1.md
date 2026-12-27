@@ -87,6 +87,9 @@ Display facts known to materia, such as hostname, network interfaces, component 
 
 **--resource-only, -r**: Only install resources. Skips any service related commands (besides daemon-reload).
 
+#### retry
+   Lets the next `update` apply a held back revision and retry pending service actions without waiting for their next attempt.
+
 ####  remove [component]
 Remove a specific component. Note this does not remove it from the repository manifest.
 

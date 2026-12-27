@@ -41,7 +41,8 @@ func ValidateComponentCmd(ctx context.Context, k *koanf.Koanf, cfg ValidationSet
 
 // runValidation plans a fresh installation on the host
 func runValidation(ctx context.Context, m *materia.Materia, cfg ValidationSetup) (*plan.Plan, error) {
-	if err := RunSync(ctx, m, nil); err != nil {
+	// not RunSync, a held back revision is still the one to validate
+	if err := m.Sync(ctx, nil, m.Config.NoSync); err != nil {
 		return nil, err
 	}
 	if len(cfg.Roles) == 0 {

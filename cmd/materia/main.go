@@ -168,6 +168,17 @@ func main() {
 				},
 			},
 			{
+				Name:  "retry",
+				Usage: "Let the next update retry a rolled back revision and failed service actions without waiting",
+				Action: func(ctx context.Context, cCtx *cli.Command) error {
+					k, err := config.Load(configFile, cliflags)
+					if err != nil {
+						return err
+					}
+					return commands.RetryCmd(ctx, k)
+				},
+			},
+			{
 				Name:  "remove",
 				Usage: "Remove a non-corrupted component",
 				Action: func(ctx context.Context, cCtx *cli.Command) error {

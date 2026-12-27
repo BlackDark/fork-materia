@@ -148,6 +148,8 @@ Materia rolls back to the source revisions of the last successful run, as record
 
 An `update` that was rolled back exits with a non-zero exit code.
 
+The rolled back revision is recorded in `MATERIA_OUTPUT_DIR`/`held-revision.toml`. While the source still points at it, **materia** stays on the revision it rolled back to: files that drifted are still corrected and pending service actions are still retried, and an `update` exits with 0 and logs a warning with the held revision and the next retry. The held revision is tried again after 1 hour, then after a wait that doubles up to 24 hours, so that a passing cause does not need a new commit. A new revision ends the hold at once, and so does `materia retry`. `materia validate` always looks at the newest revision.
+
 Valid options: "service".
 
 #### `MATERIA_ROLLBACK__GRACE_PERIOD`/**rollback.grace_period**
