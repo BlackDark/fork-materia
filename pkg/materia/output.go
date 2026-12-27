@@ -65,7 +65,7 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 		}
 		reports = append(reports, newRep)
 	}
-	successful := report.Error == nil
+	successful := report.Error == nil && !p.Deferred()
 	execOutput := executionOutput{
 		Timestamp: report.Timestamp,
 
@@ -95,12 +95,31 @@ func (m *Materia) SaveExecution(ctx context.Context, p *plan.Plan, report Execut
 	if err != nil {
 		return fmt.Errorf("failed to encode output to TOML: %w", err)
 	}
-	return m.saveOutput(ctx, "lastrun", content.Bytes())
+	err = m.saveOutput(ctx, "lastrun", content.Bytes())
+	if successful {
+		err = errors.Join(err, m.saveApplied(ctx, revisions))
+	}
+	return err
 }
 
 // LastAppliedRevisions returns the source revisions of the most recent successful execution.
 // It is empty if no saved execution is known to have succeeded.
 func (m *Materia) LastAppliedRevisions(ctx context.Context) (map[string]string, error) {
+	// kept apart from the run files, as enough failed runs rotate the last successful one away
+	if exists, err := m.Output.Exists(ctx, appliedFile); err != nil {
+		return nil, err
+	} else if exists {
+		data, err := m.Output.Get(ctx, appliedFile)
+		if err != nil {
+			return nil, err
+		}
+		var applied appliedDocument
+		if _, err := toml.Decode(string(data), &applied); err == nil && len(applied.SourceRevisions) > 0 {
+			return applied.SourceRevisions, nil
+		} else if err != nil {
+			log.Warnf("ignoring unreadable file %v: %v", appliedFile, err)
+		}
+	}
 	for i := 0; ; i++ {
 		path := outputPath("lastrun", i)
 		exists, err := m.Output.Exists(ctx, path)
@@ -127,6 +146,20 @@ func (m *Materia) LastAppliedRevisions(ctx context.Context) (map[string]string, 
 			return run.SourceRevisions, nil
 		}
 	}
+}
+
+const appliedFile = "last-applied.toml"
+
+type appliedDocument struct {
+	SourceRevisions map[string]string `toml:"source_revisions"`
+}
+
+func (m *Materia) saveApplied(ctx context.Context, revisions map[string]string) error {
+	content := bytes.NewBuffer([]byte{})
+	if err := toml.NewEncoder(content).Encode(appliedDocument{revisions}); err != nil {
+		return err
+	}
+	return m.Output.Install(ctx, appliedFile, content.Bytes())
 }
 
 func (m *Materia) SavePlan(ctx context.Context, p *plan.Plan) error {

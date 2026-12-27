@@ -85,9 +85,13 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			if e.Tracker != nil {
 				e.Tracker.ServiceHeld(ctx, v)
 			}
-			if err := pullErrors[v.Target.Service()]; err != nil {
-				log.Warn("leaving component unchanged", "component", v.Parent, "service", v.Target.Service(), "error", err)
-				failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: fmt.Errorf("component %v left unchanged: %w", v.Parent, err)})
+			if pullErr := pullErrors[v.Target.Service()]; pullErr != nil {
+				err := &ImagePullError{Err: pullErr, HeldBack: true}
+				log.Warn("leaving component unchanged", "component", v.Parent, "service", v.Target.Service(), "error", pullErr)
+				if e.Tracker != nil {
+					e.Tracker.ServiceFailed(ctx, v, err)
+				}
+				failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: err})
 			}
 			continue
 		}
@@ -98,17 +102,15 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			e.OnStep(steps, plan.Size(), v)
 		}
 		var err error
-		attempted := false
 		restartsBefore := 0
 		watch := e.settle > 0 && needsSettling(v)
-		if startsContainers(v) {
-			err = pullErrors[v.Target.Service()]
+		if pullErr := pullErrors[v.Target.Service()]; pullErr != nil && startsContainers(v) {
+			err = &ImagePullError{Err: pullErr}
 		}
 		if err == nil {
 			if e.Tracker != nil && isServiceStep(v) {
 				e.Tracker.ServiceAttempted(ctx, v)
 			}
-			attempted = true
 			if watch {
 				restartsBefore = e.restarts(ctx, v.Target.Service())
 			}
@@ -121,7 +123,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			if !isServiceStep(v) {
 				return steps, errors.Join(append(failures, err)...)
 			}
-			if e.Tracker != nil && attempted {
+			if e.Tracker != nil {
 				e.Tracker.ServiceFailed(ctx, v, err)
 			}
 			log.Warn("service action failed", "service", v.Target.Service(), "action", v.Todo, "error", err)

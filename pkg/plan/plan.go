@@ -46,6 +46,8 @@ type Plan struct {
 	size       int
 	changesMap maps.Map
 	needReload bool
+	reloads    int
+	deferred   bool
 	settled    []string
 	pulls      map[string][]containers.ImagePull
 }
@@ -129,6 +131,7 @@ func (p *Plan) Add(a actions.Action) error {
 
 		if a.Target.Kind == components.ResourceTypeHost && a.Todo == actions.ActionReload {
 			p.needReload = true
+			p.reloads++
 		} else if a.Todo.IsServiceAction() {
 			p.addServiceChange(a)
 		} else {

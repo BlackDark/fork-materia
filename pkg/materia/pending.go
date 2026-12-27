@@ -105,22 +105,51 @@ func (s *pendingServices) ServiceSucceeded(ctx context.Context, a actions.Action
 	}
 }
 
-// ServiceFailed forgets the attempt if systemd never ran the job, such as on a failed dependency.
-// After a timeout or a failed unit the job did run, or still does.
+// ServiceFailed counts the failure and forgets the attempt if systemd never ran the job, such as on a
+// failed dependency. After a timeout or a failed unit the job did run, or still does.
 func (s *pendingServices) ServiceFailed(ctx context.Context, a actions.Action, err error) {
-	_, unhealthy := errors.AsType[*executor.ServiceUnhealthyError](err)
-	if unhealthy || errors.Is(err, services.ErrOperationTimedOut) || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
 	record, ok := planner.PendingFromAction(a)
 	if !ok {
 		return
 	}
-	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
-		entry.AttemptedAt = time.Time{}
-		s.entries[record.Service] = entry
-		s.update(ctx)
+	entry, ok := s.entries[record.Service]
+	if !ok || entry.Action != record.Action {
+		return
 	}
+	pullErr, notPulled := errors.AsType[*executor.ImagePullError](err)
+	_, unhealthy := errors.AsType[*executor.ServiceUnhealthyError](err)
+	switch {
+	case notPulled:
+		entry.BlocksComponent = pullErr.HeldBack
+	case !unhealthy && !errors.Is(err, services.ErrOperationTimedOut):
+		entry.AttemptedAt = time.Time{}
+	}
+	s.entries[record.Service] = countFailure(entry)
+	s.update(ctx)
+}
+
+func countFailure(entry plan.PendingService) plan.PendingService {
+	now := time.Now()
+	entry.Attempts++
+	if entry.FirstFailure.IsZero() {
+		entry.FirstFailure = now
+	}
+	entry.NextAttempt = now.Add(retryDelay(entry.Attempts))
+	log.Warn("service action is pending", "service", entry.Service, "action", entry.Action,
+		"attempts", entry.Attempts, "first_failure", entry.FirstFailure.Format(time.RFC3339), "next_attempt", entry.NextAttempt.Format(time.RFC3339))
+	return entry
+}
+
+// retryDelay lets the first retry happen on the next run, then doubles from five minutes up to an hour
+func retryDelay(attempts int) time.Duration {
+	if attempts < 2 {
+		return 0
+	}
+	// the shift is bounded so that a long outage can't overflow it
+	return min(5*time.Minute<<min(attempts-2, 4), time.Hour)
 }
 
 // ServiceHeld marks the entry so it is only retried together with the files of its component.
@@ -145,7 +174,7 @@ func (s *pendingServices) ServiceUnsettled(ctx context.Context, a actions.Action
 	}
 	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
 		entry.Unsettled = true
-		s.entries[record.Service] = entry
+		s.entries[record.Service] = countFailure(entry)
 		s.update(ctx)
 	}
 }
@@ -168,6 +197,12 @@ func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pen
 			// the last action of a service is the one that has to happen
 			previous, known := pending.entries[record.Service]
 			record.Unsettled = previous.Unsettled
+			record.Content = p.Fingerprint(record.Component)
+			// a change to the component is a new attempt at it
+			if record.Content == "" || record.Content == previous.Content {
+				record.Content = previous.Content
+				record.Attempts, record.FirstFailure, record.NextAttempt = previous.Attempts, previous.FirstFailure, previous.NextAttempt
+			}
 			pending.unrecorded[record.Service] = !known || previous.HeldBack
 			pending.entries[record.Service] = record
 			changed = true
