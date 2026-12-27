@@ -24,6 +24,8 @@ const pendingServicesFile = "pending-services.toml"
 type pendingServices struct {
 	m       *Materia
 	entries map[string]plan.PendingService
+	// unrecorded holds the services that had no unfinished action before this run
+	unrecorded map[string]bool
 }
 
 type pendingDocument struct {
@@ -32,7 +34,7 @@ type pendingDocument struct {
 
 // loadPendingServices never fails on a damaged file, that would block every later update
 func (m *Materia) loadPendingServices(ctx context.Context) (*pendingServices, error) {
-	result := &pendingServices{m: m, entries: make(map[string]plan.PendingService)}
+	result := &pendingServices{m: m, entries: make(map[string]plan.PendingService), unrecorded: make(map[string]bool)}
 	exists, err := m.Output.Exists(ctx, pendingServicesFile)
 	if err != nil || !exists {
 		return result, err
@@ -121,6 +123,20 @@ func (s *pendingServices) ServiceFailed(ctx context.Context, a actions.Action, e
 	}
 }
 
+// ServiceHeld marks the entry so it is only retried together with the files of its component.
+// An action left over from an earlier run stays on its own, as its files were written.
+func (s *pendingServices) ServiceHeld(ctx context.Context, a actions.Action) {
+	record, ok := planner.PendingFromAction(a)
+	if !ok {
+		return
+	}
+	if entry, ok := s.entries[record.Service]; ok && s.unrecorded[record.Service] {
+		entry.HeldBack = true
+		s.entries[record.Service] = entry
+		s.update(ctx)
+	}
+}
+
 // ServiceUnsettled remembers that the service came up and then crashed, so seeing it active proves nothing
 func (s *pendingServices) ServiceUnsettled(ctx context.Context, a actions.Action) {
 	record, ok := planner.PendingFromAction(a)
@@ -150,7 +166,9 @@ func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pen
 	for _, step := range p.Steps() {
 		if record, ok := planner.PendingFromAction(step); ok {
 			// the last action of a service is the one that has to happen
-			record.Unsettled = pending.entries[record.Service].Unsettled
+			previous, known := pending.entries[record.Service]
+			record.Unsettled = previous.Unsettled
+			pending.unrecorded[record.Service] = !known || previous.HeldBack
 			pending.entries[record.Service] = record
 			changed = true
 		}

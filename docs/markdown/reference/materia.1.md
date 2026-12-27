@@ -75,7 +75,7 @@ Display facts known to materia, such as hostname, network interfaces, component 
 
    Saves executed plan to `MATERIA_OUTPUT_DIR`/`lastrun.toml` as well as outputting to stdout (if quiet is not set)
 
-   Before any step runs, the images of the containers that are about to be started or restarted are pulled, following the quadlet's `Pull=` setting. If a pull fails, that service is left alone and nothing is rolled back. Images from `.build` units, `localhost/` images and `Pull=never` containers are not pulled, and neither are images that only systemd can resolve (specifiers, variables, `Creds=`, or an `AuthFile=` materia can't read).
+   Before any step runs, the images of the containers that are about to be started or restarted are pulled, following the quadlet's `Pull=` setting. If a pull fails, nothing is rolled back and the whole component of that service is left as it is: none of its new files are written and none of its services are touched, so a reboot still starts what ran before. The other components are updated as usual. A service that has to be restarted although its component has no changes is just left running. Images from `.build` units, `localhost/` images and `Pull=never` containers are not pulled, and neither are images that only systemd can resolve (specifiers, variables, `Creds=`, or an `AuthFile=` materia can't read).
 
    After the last service action, started and restarted services have to stay up for `services.settle` seconds (see *materia-config-services(5)*). One that systemd restarted or that left the active state counts as failed.
 

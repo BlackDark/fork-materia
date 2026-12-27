@@ -408,3 +408,60 @@ func TestUpdateRetry_CrashAfterStartRollsBack(t *testing.T) {
 	assert.Equal(t, "registry.test/a:1", e.host.running["a.service"])
 	assert.Equal(t, "registry.test/b:1", e.host.running["b.service"])
 }
+
+// publishPair gives the component "a" two containers, and "b" one
+func (e *retryEnv) publishPair(version string) {
+	e.t.Helper()
+	container := func(name string) string {
+		return "[Container]\nImage=registry.test/" + name + ":" + version + "\n"
+	}
+	e.upstream.commitFiles(map[string]string{
+		"components/a/a.container":                        container("a"),
+		"components/a/side.container":                     container("side"),
+		"components/a/" + manifests.ComponentManifestFile: "[[Services]]\nService = \"a.service\"\n[[Services]]\nService = \"side.service\"\n",
+		"components/b/b.container":                        container("b"),
+		manifests.MateriaManifestFile:                     "[Hosts.testhost]\nComponents = [\"a\",\"b\"]\n",
+	})
+}
+
+func TestUpdateRetry_FailedPullHoldsBackTheWholeComponent(t *testing.T) {
+	e := newRetryEnv(t)
+	e.publishPair("1")
+	require.NoError(t, e.update())
+	e.publishPair("2")
+	gatewayTimeout := errors.New("504 gateway timeout")
+	e.host.failPull["registry.test/a:2"] = gatewayTimeout
+	e.host.calls = nil
+
+	require.ErrorIs(t, e.update(), gatewayTimeout)
+
+	// a reboot would start exactly what ran before
+	require.NoError(t, e.host.reload())
+	assert.Equal(t, "registry.test/a:1", e.host.loaded["a.service"])
+	assert.Equal(t, "registry.test/side:1", e.host.loaded["side.service"])
+	assert.Equal(t, "registry.test/b:2", e.host.running["b.service"])
+	assert.NotContains(t, e.host.calls, "Restart side.service")
+
+	delete(e.host.failPull, "registry.test/a:2")
+	require.NoError(t, e.update())
+	assert.Equal(t, "registry.test/a:2", e.host.running["a.service"])
+	assert.Equal(t, "registry.test/side:2", e.host.running["side.service"])
+	assert.NoFileExists(t, e.pendingFile())
+}
+
+func TestUpdateRetry_HeldBackChangeThatIsRevertedRestartsNothing(t *testing.T) {
+	e := newRetryEnv(t)
+	e.publishPair("1")
+	require.NoError(t, e.update())
+	e.publishPair("2")
+	e.host.failPull["registry.test/a:2"] = errors.New("504 gateway timeout")
+	require.Error(t, e.update())
+
+	e.publishPair("1")
+	e.host.calls = nil
+	require.NoError(t, e.update())
+
+	assert.NotContains(t, e.host.calls, "Restart a.service")
+	assert.NotContains(t, e.host.calls, "Restart side.service")
+	assert.NoFileExists(t, e.pendingFile())
+}
