@@ -189,3 +189,15 @@ func TestApplied_UnverifiedSurvivesARunThatDiedBeforeActing(t *testing.T) {
 
 	assert.Contains(t, e.host.calls, "Start a.service")
 }
+
+func TestApplied_FailedFinalCheckRollsBackEvenIfTheUnitReadsActive(t *testing.T) {
+	e := newRetryEnv(t)
+	e.m.Rollback = true
+	e.host.unsteady["registry.test/a:2"] = true
+	e.publish("2", "a", "b")
+
+	e.run()
+
+	assert.Equal(t, "registry.test/a:1", e.image("a"))
+	assert.FileExists(t, e.holdFile())
+}

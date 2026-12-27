@@ -18,6 +18,8 @@ import (
 type FinalStateUnhealthyError struct {
 	Expected services.ServicesSlice
 	Actual   services.ServicesSlice
+	// Failed names the services that did not pass, which can read as expected again by the time of Actual
+	Failed []string
 }
 
 func (e *FinalStateUnhealthyError) Error() string {
@@ -257,11 +259,10 @@ func (e *Executor) checkServices(ctx context.Context, watched map[string]settleW
 	}
 	finalState := struct {
 		finalServices services.ServicesSlice
-		badState      bool
+		failed        []string
 		mu            sync.RWMutex
 	}{
 		finalServices: make(services.ServicesSlice),
-		badState:      false,
 	}
 	var servWG sync.WaitGroup
 	for _, v := range serviceDiffs {
@@ -296,22 +297,24 @@ func (e *Executor) checkServices(ctx context.Context, watched map[string]settleW
 					return
 				}
 				finalState.mu.Lock()
-				finalState.badState = true
+				finalState.failed = append(finalState.failed, serv)
 				finalState.finalServices[serv] = services.StateUnknown
 				finalState.mu.Unlock()
 				return
 			}
 			finalState.mu.Lock()
-			finalState.badState = true
+			finalState.failed = append(finalState.failed, serv)
 			finalState.finalServices[serv] = fserv.State
 			finalState.mu.Unlock()
 		}(serv, state, timeout)
 	}
 	servWG.Wait()
-	if finalState.badState {
+	if len(finalState.failed) > 0 {
+		slices.Sort(finalState.failed)
 		failures = append(failures, &FinalStateUnhealthyError{
 			Expected: expectedServices,
 			Actual:   finalState.finalServices,
+			Failed:   finalState.failed,
 		})
 	}
 	return errors.Join(failures...)
