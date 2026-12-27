@@ -65,9 +65,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	expectedServices := make(services.ServicesSlice)
 	steps := 0
 	pullErrors := e.pullImages(ctx, plan)
-	if err := stopsFailedPull(plan, pullErrors); err != nil {
-		return 0, err
-	}
+	held := heldBack(plan, pullErrors)
 	// a failed service action doesn't keep the others from running, so they are collected
 	var failures []error
 	stopFailed := false
@@ -79,6 +77,19 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 		// files and volumes must not change underneath a service that didn't stop
 		if stopFailed && !isServiceStep(v) {
 			break
+		}
+		if held[v.Parent] {
+			if !isServiceStep(v) {
+				continue
+			}
+			if e.Tracker != nil {
+				e.Tracker.ServiceHeld(ctx, v)
+			}
+			if err := pullErrors[v.Target.Service()]; err != nil {
+				log.Warn("leaving component unchanged", "component", v.Parent, "service", v.Target.Service(), "error", err)
+				failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: fmt.Errorf("component %v left unchanged: %w", v.Parent, err)})
+			}
+			continue
 		}
 		if e.Verbose {
 			log.Infof("%v. %v", steps+1, v.Pretty())

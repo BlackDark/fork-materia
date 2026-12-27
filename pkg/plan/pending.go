@@ -18,6 +18,8 @@ type PendingService struct {
 	UntilState string `toml:"until_state,omitempty"`
 	// AttemptedAt is when the action was last handed to systemd, zero if it never was
 	AttemptedAt time.Time `toml:"attempted_at"`
+	// HeldBack is set when the action only exists because of files that were not written
+	HeldBack bool `toml:"held_back,omitempty"`
 	// Unsettled is set when the service came up and did not stay up
 	Unsettled bool `toml:"unsettled,omitempty"`
 }

@@ -17,6 +17,8 @@ type ServiceTracker interface {
 	ServiceAttempted(context.Context, actions.Action)
 	ServiceSucceeded(context.Context, actions.Action)
 	ServiceFailed(context.Context, actions.Action, error)
+	// ServiceHeld is told about a service action that was skipped because its component is held back
+	ServiceHeld(context.Context, actions.Action)
 	// ServiceUnsettled is told about a service that came up and did not stay up
 	ServiceUnsettled(context.Context, actions.Action)
 }
@@ -68,16 +70,22 @@ func (e *Executor) pullImages(ctx context.Context, p *plan.Plan) map[string]erro
 	return failed
 }
 
-// stopsFailedPull guards against stopping a service that can't be started again
-func stopsFailedPull(p *plan.Plan, pullErrors map[string]error) error {
-	for _, step := range p.Steps() {
-		if !isServiceStep(step) || step.Todo != actions.ActionStop {
-			continue
-		}
-		service := step.Target.Service()
-		if err := pullErrors[service]; err != nil {
-			return &ServiceActionError{Service: service, Action: step.Todo, Err: fmt.Errorf("not stopping it: %w", err)}
+// heldBack returns the components that are left as they are because an image of theirs can't be pulled:
+// their new files would take effect at the next boot, and a stopped service could not be started again
+func heldBack(p *plan.Plan, pullErrors map[string]error) map[string]bool {
+	steps := p.Steps()
+	missing := make(map[string]bool)
+	for _, step := range steps {
+		if startsContainers(step) && pullErrors[step.Target.Service()] != nil {
+			missing[step.Parent] = true
 		}
 	}
-	return nil
+	held := make(map[string]bool)
+	for _, step := range steps {
+		stopsMissing := isServiceStep(step) && step.Todo == actions.ActionStop && pullErrors[step.Target.Service()] != nil
+		if missing[step.Parent] && (!isServiceStep(step) || stopsMissing) {
+			held[step.Parent] = true
+		}
+	}
+	return held
 }

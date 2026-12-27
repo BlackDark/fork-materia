@@ -63,7 +63,15 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 	}
 	comps := componentsByName(assigned)
 	needReload := false
+	changed := changedComponents(actionPlan)
 	for _, entry := range pending {
+		if entry.HeldBack {
+			// the plan brings the files and their service actions, unless the change was reverted
+			if !changed[entry.Component] {
+				actionPlan.Settle(entry.Service)
+			}
+			continue
+		}
 		act, verdict, err := p.pendingAction(ctx, comps[entry.Component], entry)
 		if err != nil {
 			return fmt.Errorf("unable to check pending %v of %v: %w", entry.Action, entry.Service, err)
@@ -103,6 +111,17 @@ func (p *Planner) AddPendingServices(ctx context.Context, actionPlan *plan.Plan,
 		Parent: components.RootComponent,
 		Target: components.Resource{Kind: components.ResourceTypeHost},
 	})
+}
+
+// changedComponents returns the components the plan writes or removes something for
+func changedComponents(p *plan.Plan) map[string]bool {
+	result := make(map[string]bool)
+	for _, step := range p.Steps() {
+		if !step.Todo.IsServiceAction() {
+			result[step.Parent] = true
+		}
+	}
+	return result
 }
 
 func componentsByName(comps []*components.Component) map[string]*components.Component {
