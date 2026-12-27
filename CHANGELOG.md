@@ -15,6 +15,10 @@ Best effort list of major changes and bugfixes
   - `Stopped=true|false` -> use `State = "lazy"` or `State = "inert"`. The former allows materia to still trigger the service. The latter blocks materia from touching it at all.
 
 ## Upcoming
+- fix: `update` fails, and rolls back if enabled, when a service crashes shortly after it started. Services now have to stay up for `services.settle` seconds (default 30, `0` disables)
+- fix: a rolled back revision is held back instead of being applied again on every run; `materia retry` forces it
+- fix: a failed image pull leaves the whole component unchanged, and failing service actions are retried with a growing delay
+- fix: containers using `.image`/`.build` units honour `services.timeout`, pods wait 10 minutes instead of 60000 seconds, and cleanups no longer move restarts ahead of the daemon-reload
 - fix: `update` retries service actions that failed or never ran, one failed service no longer stops the others, and images are pulled before services are restarted
 - feat: redacted source config now prints as part of `materia config`
 - feat: fixed file based locking, enable file based locking by default, better lock config.
