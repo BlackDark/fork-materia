@@ -77,6 +77,8 @@ Display facts known to materia, such as hostname, network interfaces, component 
 
    Before any step runs, the images of the containers that are about to be started or restarted are pulled, following the quadlet's `Pull=` setting. If a pull fails, that service is left alone and nothing is rolled back. Images from `.build` units, `localhost/` images and `Pull=never` containers are not pulled, and neither are images that only systemd can resolve (specifiers, variables, `Creds=`, or an `AuthFile=` materia can't read).
 
+   After the last service action, started and restarted services have to stay up for `services.settle` seconds (see *materia-config-services(5)*). One that systemd restarted or that left the active state counts as failed.
+
    A failed start, stop, restart or reload does not keep the other services from being handled, and `update` exits with a non-zero exit code naming the services that failed. A failed stop keeps the files and volumes from being changed. Service actions that did not succeed are kept in `MATERIA_OUTPUT_DIR`/`pending-services.toml` and are part of the next plan, even if no files changed. A retry reloads systemd first. A oneshot that is still running is not restarted, and one that was started is only run again if it failed. An entry is dropped once the service is removed from the host's components, or if systemd finished a timed out restart in the meantime. In resource-only mode nothing is retried, and existing entries are kept for the next normal run.
 
 ##### **Flags**

@@ -18,6 +18,8 @@ type PendingService struct {
 	UntilState string `toml:"until_state,omitempty"`
 	// AttemptedAt is when the action was last handed to systemd, zero if it never was
 	AttemptedAt time.Time `toml:"attempted_at"`
+	// Unsettled is set when the service came up and did not stay up
+	Unsettled bool `toml:"unsettled,omitempty"`
 }
 
 // Settle marks a pending action of the service as no longer needed

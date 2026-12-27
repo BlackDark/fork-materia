@@ -17,6 +17,8 @@ type ServiceTracker interface {
 	ServiceAttempted(context.Context, actions.Action)
 	ServiceSucceeded(context.Context, actions.Action)
 	ServiceFailed(context.Context, actions.Action, error)
+	// ServiceUnsettled is told about a service that came up and did not stay up
+	ServiceUnsettled(context.Context, actions.Action)
 }
 
 type ServiceActionError struct {

@@ -114,6 +114,7 @@ func (e *Executor) modifyService(ctx context.Context, command actions.Action) er
 		if errors.Is(err, services.ErrStateChangeFailed) {
 			if (cmd == services.ServiceStart || cmd == services.ServiceRestart) && e.gracePeriod > 0 {
 				if recErr := waitForRecovery(ctx, e.host, res.Service(), e.gracePeriod, e.recoveryPollInterval); recErr == nil {
+					e.markRecovered(res.Service())
 					return nil
 				}
 			}
@@ -122,6 +123,12 @@ func (e *Executor) modifyService(ctx context.Context, command actions.Action) er
 		return err
 	}
 	return nil
+}
+
+func (e *Executor) markRecovered(service string) {
+	if e.recovered != nil {
+		e.recovered[service] = true
+	}
 }
 
 func (e *Executor) waitService(ctx context.Context, command actions.Action) error {
@@ -150,6 +157,7 @@ func (e *Executor) waitService(ctx context.Context, command actions.Action) erro
 		if errors.Is(err, services.ErrStateChangeFailed) {
 			if desiredState == services.StateActive && e.gracePeriod > 0 {
 				if recErr := waitForRecovery(ctx, e.host, res.Service(), e.gracePeriod, e.recoveryPollInterval); recErr == nil {
+					e.markRecovered(res.Service())
 					return nil
 				}
 			}

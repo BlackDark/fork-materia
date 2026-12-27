@@ -36,7 +36,9 @@ type fakeHost struct {
 	units     map[string]*services.Service
 	failApply map[string]error
 	failPull  map[string]error
-	calls     []string
+	// crashes holds the images whose service exits right after systemd reports it started
+	crashes map[string]bool
+	calls   []string
 }
 
 func (f *fakeHost) ApplyService(_ context.Context, name string, action services.ServiceAction, _ int) error {
@@ -61,6 +63,9 @@ func (f *fakeHost) ApplyService(_ context.Context, name string, action services.
 	f.units[name] = &services.Service{Name: name, State: state, ActiveSince: time.Now()}
 	if state == services.StateActive {
 		f.running[name] = f.loaded[name]
+		if f.crashes[f.loaded[name]] {
+			f.units[name] = &services.Service{Name: name, State: services.StateActivating, NRestarts: 2, Restart: "on-failure"}
+		}
 	}
 	return nil
 }
@@ -89,7 +94,8 @@ func (f *fakeHost) GetService(_ context.Context, name string) (*services.Service
 }
 
 func (f *fakeHost) WaitUntilState(_ context.Context, name string, state services.ServiceState, _ int) error {
-	if unit, ok := f.units[name]; state == services.StateInternalWildcard || ok && unit.State == state {
+	// a crash looping unit is momentarily active, which satisfies the check
+	if unit, ok := f.units[name]; state == services.StateInternalWildcard || ok && (unit.State == state || unit.NRestarts > 0) {
 		return nil
 	}
 	return services.ErrStateChangeFailed
@@ -130,6 +136,7 @@ func newRetryEnv(t *testing.T) *retryEnv {
 		units:                   map[string]*services.Service{},
 		failApply:               map[string]error{},
 		failPull:                map[string]error{},
+		crashes:                 map[string]bool{},
 	}
 	upstream := newGitUpstream(t)
 	e := &retryEnv{t: t, host: host, upstream: upstream, m: newGitMateria(t, host, upstream)}
@@ -137,6 +144,17 @@ func newRetryEnv(t *testing.T) *retryEnv {
 	e.publish("1", "a", "b")
 	require.NoError(t, e.update())
 	e.host.calls = nil
+	return e
+}
+
+// settling returns an environment that checks that started services stay up
+func (e *retryEnv) settling() *retryEnv {
+	cfg := *e.m.Config
+	cfg.ServicesConfig.Settle = 1
+	m, err := materia.New(context.Background(), &cfg, e.host, e.m.Source)
+	require.NoError(e.t, err)
+	m.Rollback = e.m.Rollback
+	e.m = m
 	return e
 }
 
@@ -356,4 +374,37 @@ func TestUpdateRetry_ResourceOnlyModeLeavesServicesAlone(t *testing.T) {
 	delete(e.host.failApply, "a.service")
 	require.NoError(t, e.update())
 	assert.Contains(t, e.host.calls, "Restart a.service")
+}
+
+func TestUpdateRetry_CrashAfterStartFailsTheUpdate(t *testing.T) {
+	e := newRetryEnv(t).settling()
+	e.publish("2", "a", "b")
+	e.host.crashes["registry.test/a:2"] = true
+
+	require.ErrorContains(t, e.update(), "restart of a.service failed")
+	assert.Equal(t, "registry.test/b:2", e.host.running["b.service"])
+	assert.FileExists(t, e.pendingFile())
+
+	// the loop happens to look active when the next run looks at it
+	e.host.units["a.service"] = &services.Service{Name: "a.service", State: services.StateActive, NRestarts: 5, ActiveSince: time.Now()}
+	e.host.calls = nil
+	require.Error(t, e.update())
+	assert.Contains(t, e.host.calls, "Restart a.service")
+
+	delete(e.host.crashes, "registry.test/a:2")
+	require.NoError(t, e.update())
+	assert.NoFileExists(t, e.pendingFile())
+}
+
+func TestUpdateRetry_CrashAfterStartRollsBack(t *testing.T) {
+	e := newRetryEnv(t).settling()
+	e.m.Rollback = true
+	e.publish("2", "a", "b")
+	e.host.crashes["registry.test/a:2"] = true
+
+	_, _, err := RunExecute(context.Background(), e.m, e.plan())
+
+	require.NoError(t, err)
+	assert.Equal(t, "registry.test/a:1", e.host.running["a.service"])
+	assert.Equal(t, "registry.test/b:1", e.host.running["b.service"])
 }

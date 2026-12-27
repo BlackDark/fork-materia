@@ -152,7 +152,7 @@ Valid options: "service".
 
 #### `MATERIA_ROLLBACK__GRACE_PERIOD`/**rollback.grace_period**
 
-How long in seconds to wait for a failed service to recover before it counts as unhealthy. Only applies to services that systemd restarts automatically (`Restart=` is set to anything but `no`). Defaults to `0` (don't wait).
+How long in seconds to wait for a failed service to recover before it counts as unhealthy. Only applies to services that systemd restarts automatically (`Restart=` is set to anything but `no`). Defaults to `0` (don't wait). A service that does come up still has to stay up for `services.settle` seconds afterwards.
 
 ## See Also
 

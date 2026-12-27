@@ -33,6 +33,8 @@ type Service struct {
 	Type    string
 	Enabled ServiceEnableState
 	Restart string
+	// NRestarts counts the automatic restarts since the unit was last started
+	NRestarts int
 	// ActiveSince is when the unit last became active, zero if it never did
 	ActiveSince time.Time
 }
@@ -192,6 +194,9 @@ func (s *ServiceManager) GetService(ctx context.Context, name string) (*Service,
 		if svcProps, err := s.Conn.GetUnitTypePropertiesContext(ctx, name, "Service"); err == nil {
 			if restart, ok := svcProps["Restart"].(string); ok {
 				result.Restart = restart
+			}
+			if restarts, ok := svcProps["NRestarts"].(uint32); ok {
+				result.NRestarts = int(restarts)
 			}
 		}
 	}

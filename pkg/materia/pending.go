@@ -121,6 +121,19 @@ func (s *pendingServices) ServiceFailed(ctx context.Context, a actions.Action, e
 	}
 }
 
+// ServiceUnsettled remembers that the service came up and then crashed, so seeing it active proves nothing
+func (s *pendingServices) ServiceUnsettled(ctx context.Context, a actions.Action) {
+	record, ok := planner.PendingFromAction(a)
+	if !ok {
+		return
+	}
+	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
+		entry.Unsettled = true
+		s.entries[record.Service] = entry
+		s.update(ctx)
+	}
+}
+
 // recordPendingServices persists what the plan is going to do to services before any of it happens
 func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pendingServices, error) {
 	pending, err := m.loadPendingServices(ctx)
@@ -137,6 +150,7 @@ func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pen
 	for _, step := range p.Steps() {
 		if record, ok := planner.PendingFromAction(step); ok {
 			// the last action of a service is the one that has to happen
+			record.Unsettled = pending.entries[record.Service].Unsettled
 			pending.entries[record.Service] = record
 			changed = true
 		}

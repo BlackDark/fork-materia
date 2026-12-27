@@ -77,6 +77,7 @@ func newGitMateria(t *testing.T, hm materia.HostManager, upstream *gitUpstream) 
 	cfg.LockConfig.LockDir = tmp
 	cfg.RollbackConfig.Kind = "service"
 	cfg.ServicesConfig.Timeout = 10
+	cfg.ServicesConfig.Settle = 0
 
 	src, err := gitsource.NewGitSource(&gitsource.Config{URL: upstream.path, LocalRepository: cfg.SourceDir})
 	require.NoError(t, err)
