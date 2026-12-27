@@ -58,25 +58,83 @@ func TestApplied_AdvancesWhileAnotherComponentIsHeldBack(t *testing.T) {
 	assert.Equal(t, "registry.test/c:1", e.host.loaded["c.service"])
 }
 
-func TestApplied_RetryInAnUntouchedComponentDoesNotRollBackTheOthers(t *testing.T) {
+// failFirstRestart leaves a.service at version 2 after a restart that failed without a crash
+func failFirstRestart(t *testing.T) *retryEnv {
+	t.Helper()
 	e := newRetryEnv(t).settling()
 	e.m.Rollback = true
 	e.publishEach(map[string]string{"a": "2", "b": "1"})
 	e.host.failApply["a.service"] = services.ErrOperationTimedOut
 	require.Error(t, e.update())
+	require.NoFileExists(t, e.holdFile())
+	return e
+}
+
+func TestApplied_CrashOnTheRetryRollsBack(t *testing.T) {
+	e := failFirstRestart(t)
 	delete(e.host.failApply, "a.service")
 	e.host.crashes["registry.test/a:2"] = true
 
-	e.publishEach(map[string]string{"a": "2", "b": "3"})
-	require.ErrorContains(t, e.update(), "a.service")
+	e.run()
 
+	assert.Equal(t, "registry.test/a:1", e.image("a"))
+	assert.FileExists(t, e.holdFile())
+}
+
+func TestApplied_CrashOnTheRetryRollsBackAlongsideAnotherChange(t *testing.T) {
+	e := failFirstRestart(t)
+	delete(e.host.failApply, "a.service")
+	e.host.crashes["registry.test/a:2"] = true
+	e.publishEach(map[string]string{"a": "2", "b": "3"})
+
+	e.run()
+
+	// the source moves as a whole
+	assert.Equal(t, "registry.test/a:1", e.image("a"))
+	assert.Equal(t, "registry.test/b:1", e.image("b"))
+	assert.FileExists(t, e.holdFile())
+}
+
+func TestApplied_CrashAfterALaterRevisionWasAppliedKeepsThatRevision(t *testing.T) {
+	e := failFirstRestart(t)
+	e.publishEach(map[string]string{"a": "2", "b": "3"})
+	require.Error(t, e.update())
+	delete(e.host.failApply, "a.service")
+	e.host.crashes["registry.test/a:2"] = true
+	e.backoffElapsed()
+
+	err := e.update()
+
+	require.ErrorContains(t, err, "a.service")
+	assert.NotContains(t, err.Error(), "rollback")
 	assert.Equal(t, "registry.test/b:3", e.image("b"))
 	assert.NoFileExists(t, e.holdFile())
-	// b:3 counts as applied, so a later rollback keeps it
-	e.host.crashes["registry.test/b:4"] = true
-	e.publishEach(map[string]string{"a": "2", "b": "4"})
+}
+
+func TestApplied_AppliedServiceThatKeepsCrashingIsNotRolledBackAgainAndAgain(t *testing.T) {
+	e := newRetryEnv(t).settling()
+	e.m.Rollback = true
+	e.host.units["a.service"] = &services.Service{Name: "a.service", State: services.StateFailed}
+	e.host.crashes["registry.test/a:1"] = true
 	e.run()
-	assert.Equal(t, "registry.test/b:3", e.image("b"))
+	e.backoffElapsed()
+
+	err := e.update()
+
+	require.ErrorContains(t, err, "a.service")
+	assert.NotContains(t, err.Error(), "rollback")
+}
+
+func TestApplied_FailedFinalCheckRollsBackEvenIfTheUnitReadsActive(t *testing.T) {
+	e := newRetryEnv(t)
+	e.m.Rollback = true
+	e.host.unsteady["registry.test/a:2"] = true
+	e.publish("2", "a", "b")
+
+	e.run()
+
+	assert.Equal(t, "registry.test/a:1", e.image("a"))
+	assert.FileExists(t, e.holdFile())
 }
 
 func TestApplied_DriftStartThatFailsDoesNotRollBackAnotherComponent(t *testing.T) {
@@ -190,14 +248,19 @@ func TestApplied_UnverifiedSurvivesARunThatDiedBeforeActing(t *testing.T) {
 	assert.Contains(t, e.host.calls, "Start a.service")
 }
 
-func TestApplied_FailedFinalCheckRollsBackEvenIfTheUnitReadsActive(t *testing.T) {
-	e := newRetryEnv(t)
-	e.m.Rollback = true
-	e.host.unsteady["registry.test/a:2"] = true
-	e.publish("2", "a", "b")
+func TestApplied_CrashOnTheRetryWithoutAnAppliedRevisionAttemptsNoRollback(t *testing.T) {
+	e := failFirstRestart(t)
+	recorded, err := filepath.Glob(filepath.Join(filepath.Dir(e.holdFile()), "last*"))
+	require.NoError(t, err)
+	require.NotEmpty(t, recorded)
+	for _, path := range recorded {
+		require.NoError(t, os.Remove(path))
+	}
+	delete(e.host.failApply, "a.service")
+	e.host.crashes["registry.test/a:2"] = true
 
-	e.run()
+	err = e.update()
 
-	assert.Equal(t, "registry.test/a:1", e.image("a"))
-	assert.FileExists(t, e.holdFile())
+	require.ErrorContains(t, err, "a.service")
+	assert.NotContains(t, err.Error(), "rollback")
 }

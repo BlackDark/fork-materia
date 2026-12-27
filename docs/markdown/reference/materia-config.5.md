@@ -146,7 +146,7 @@ The setting value will determine what health check system to use. Currently the 
 
 Materia rolls back to the source revisions that were last applied, as recorded in the output directory. If there are none, it uses the revisions from before the current sync. There is no rollback if the current revision was already applied successfully.
 
-A revision counts as applied when everything the run changed worked, even if other components were held back, waiting, or failing without having been changed. A run that changed nothing only counts if nothing is left to do. For the same reason there is no rollback for a failure in a component the run did not change, unless the run changed nothing at all and the service had not failed before.
+A revision counts as applied when everything the run changed worked, even if other components were held back, waiting, or failing without having been changed. A run that changed nothing only counts if nothing is left to do. For the same reason there is no rollback for a failure in a component the run did not change, unless the run changed nothing at all and the service had not failed before, or the files of that service are not part of an applied revision yet.
 
 An `update` that was rolled back exits with a non-zero exit code.
 
