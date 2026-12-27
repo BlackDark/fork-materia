@@ -34,6 +34,7 @@ func newTestMateria(t *testing.T, hm *mocks.MockHostManager, sm *mocks.MockSourc
 	cfg.LockConfig.LockDir = tmp
 	cfg.RollbackConfig.Kind = "service"
 	cfg.ServicesConfig.Timeout = 10
+	cfg.ServicesConfig.Settle = 0
 
 	sm.EXPECT().LoadManifest(manifests.MateriaManifestFile).Return(&manifests.MateriaManifest{
 		Hosts: map[string]manifests.Host{

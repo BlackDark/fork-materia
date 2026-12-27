@@ -199,6 +199,11 @@ func (p *Planner) pendingAction(ctx context.Context, comp *components.Component,
 			return none, pendingSettled, nil
 		}
 	}
+	// still crash looping: it may look active right now, and only a restart does anything then
+	crashing := entry.Unsettled && live.NRestarts > 0
+	if crashing && todo == actions.ActionStart {
+		todo = actions.ActionRestart
+	}
 	switch todo {
 	case actions.ActionStart:
 		if live.State == services.StateActive || (hasManifest && !sm.CanStart()) {
@@ -206,7 +211,7 @@ func (p *Planner) pendingAction(ctx context.Context, comp *components.Component,
 		}
 	case actions.ActionRestart:
 		// it became active after we asked for the restart, so systemd finished the job on its own
-		if live.State == services.StateActive && !entry.AttemptedAt.IsZero() && live.ActiveSince.After(entry.AttemptedAt) {
+		if !crashing && live.State == services.StateActive && !entry.AttemptedAt.IsZero() && live.ActiveSince.After(entry.AttemptedAt) {
 			return none, pendingSettled, nil
 		}
 	case actions.ActionReload:

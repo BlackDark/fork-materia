@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,18 +37,23 @@ type Executor struct {
 	// Tracker is told about service actions, if set
 	Tracker ServiceTracker
 
-	host                 Host
-	defaultTimeout       int
-	gracePeriod          time.Duration
+	host           Host
+	defaultTimeout int
+	gracePeriod    time.Duration
+	// settle is how long started services have to stay up, zero to not check
+	settle time.Duration
+	// recovered holds the services that only came up within the grace period
+	recovered            map[string]bool
 	recoveryPollInterval time.Duration
 }
 
-func NewExecutor(conf ExecutorConfig, host Host, timeout int, gracePeriod int) *Executor {
+func NewExecutor(conf ExecutorConfig, host Host, timeout, gracePeriod, settle int) *Executor {
 	return &Executor{
 		ExecutorConfig: conf,
 		host:           host,
 		defaultTimeout: timeout,
 		gracePeriod:    time.Duration(gracePeriod) * time.Second,
+		settle:         time.Duration(settle) * time.Second,
 	}
 }
 
@@ -64,6 +71,9 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	// a failed service action doesn't keep the others from running, so they are collected
 	var failures []error
 	stopFailed := false
+	watched := make(map[string]settleWatch)
+	var lastServiceAction time.Time
+	e.recovered = make(map[string]bool)
 	// Execute actions
 	for _, v := range plan.Steps() {
 		// files and volumes must not change underneath a service that didn't stop
@@ -78,6 +88,8 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 		}
 		var err error
 		attempted := false
+		restartsBefore := 0
+		watch := e.settle > 0 && needsSettling(v)
 		if startsContainers(v) {
 			err = pullErrors[v.Target.Service()]
 		}
@@ -86,7 +98,13 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 				e.Tracker.ServiceAttempted(ctx, v)
 			}
 			attempted = true
+			if watch {
+				restartsBefore = e.restarts(ctx, v.Target.Service())
+			}
 			err = e.executeAction(ctx, v)
+			if isServiceStep(v) {
+				lastServiceAction = time.Now()
+			}
 		}
 		if err != nil {
 			if !isServiceStep(v) {
@@ -104,7 +122,17 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			}
 			continue
 		}
-		if e.Tracker != nil && isServiceStep(v) {
+		if isServiceStep(v) && v.Todo == actions.ActionStop {
+			delete(watched, v.Target.Service())
+		}
+		if watch {
+			baseline, err := e.restartBaseline(ctx, v.Target.Service(), restartsBefore)
+			if err != nil {
+				return steps, errors.Join(append(failures, err)...)
+			}
+			// reported as succeeded once it has settled
+			watched[v.Target.Service()] = settleWatch{action: v, restarts: baseline}
+		} else if e.Tracker != nil && isServiceStep(v) {
 			e.Tracker.ServiceSucceeded(ctx, v)
 		}
 
@@ -122,6 +150,30 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			lastAction[v.Target.Service()] = v
 		}
 		steps++
+	}
+
+	if len(watched) > 0 {
+		failed, err := e.unsettled(ctx, watched, lastServiceAction)
+		if err != nil {
+			return steps, errors.Join(append(failures, err)...)
+		}
+		for _, name := range slices.Sorted(maps.Keys(watched)) {
+			action := watched[name].action
+			err, bad := failed[name]
+			if !bad {
+				if e.Tracker != nil {
+					e.Tracker.ServiceSucceeded(ctx, action)
+				}
+				continue
+			}
+			if e.Tracker != nil {
+				e.Tracker.ServiceUnsettled(ctx, action)
+			}
+			log.Warn("service did not stay up", "service", name, "action", action.Todo, "error", err)
+			failures = append(failures, &ServiceActionError{Service: name, Action: action.Todo, Err: err})
+			delete(lastAction, name)
+			delete(expectedServices, name)
+		}
 	}
 
 	// verify services are in their expected end state (i.e. the result of the last service change command)

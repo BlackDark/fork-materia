@@ -40,6 +40,7 @@ func newTestServer(t *testing.T, hm *mocks.MockHostManager, sm *mocks.MockSource
 			c.OutputDir = filepath.Join(tmp, "output")
 			c.RemoteDir = filepath.Join(tmp, "remote")
 			c.RunDir = tmp
+			c.ServicesConfig.Settle = 0
 			c.LockConfig.LockDir = tmp
 			return materia.New(context.Background(), c, hm, sm)
 		},
