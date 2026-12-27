@@ -137,10 +137,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 		}
 
 		finalState := services.StateUnknown
-		timeout := e.defaultTimeout
-		if dynamicTimeout, ok := v.GetServiceTimeout(); ok {
-			timeout = dynamicTimeout
-		}
+		timeout := v.EffectiveTimeout(e.defaultTimeout)
 		switch v.Todo {
 		case actions.ActionRestart, actions.ActionStart, actions.ActionReload:
 			finalState = services.StateActive

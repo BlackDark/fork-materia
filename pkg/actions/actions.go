@@ -103,6 +103,23 @@ func (a Action) GetServiceTimeout() (int, bool) {
 	return *a.Metadata.ServiceTimeout, true
 }
 
+func (a Action) GetServiceMinTimeout() (int, bool) {
+	if a.Metadata == nil || a.Metadata.ServiceMinTimeout == nil {
+		return 0, false
+	}
+	return *a.Metadata.ServiceMinTimeout, true
+}
+
+// EffectiveTimeout is the seconds to wait for the action, given the configured default
+func (a Action) EffectiveTimeout(defaultTimeout int) int {
+	timeout := defaultTimeout
+	if set, ok := a.GetServiceTimeout(); ok {
+		timeout = set
+	}
+	minimum, _ := a.GetServiceMinTimeout()
+	return max(timeout, minimum)
+}
+
 func (a Action) GetOneshotName() (string, bool) {
 	if a.Metadata == nil || a.Metadata.OneshotName == nil {
 		return "", false

@@ -217,7 +217,7 @@ RestartedBy = ["resource"] # List of resources that, if updated by a materia run
 ReloadedBy = ["resource"] # List of resources that, if updated by a materia run, should trigger the service to be reloaded
 Disabled = false # If true, keep the unit disabled
 Oneshot = false # Prevents materia from checking if this service started succesfully. Useful for containers that don't stay running
-Timeout = 0 # Default timeout in seconds for service actions involving this resource.
+Timeout = 0 # Timeout in seconds for service actions involving this resource. Replaces services.timeout. On a .image or .build resource it only raises the timeout of the containers using it.
 
 ~~~
 

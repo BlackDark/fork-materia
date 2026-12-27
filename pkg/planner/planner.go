@@ -18,7 +18,7 @@ import (
 	"primamateria.systems/materia/pkg/services"
 )
 
-var DefaultServiceActionTimeout = 60
+const podMinTimeout = 600
 
 type HostStateManager interface {
 	ListVolumes(context.Context) ([]*containers.Volume, error)
@@ -787,18 +787,17 @@ func resourceActionWithMetadata(res components.Resource, parent *components.Comp
 		}, nil
 	}
 
+	act := actions.Action{
+		Todo:   a,
+		Parent: parent.InstanceName(),
+		Target: parent.InstantiateResource(res),
+	}
 	if res.Kind == components.ResourceTypePod {
 		// TODO figure out how to calculate timeout for pod
-
-		timeout := getResTimeout(parent, res)
-		if timeout == DefaultServiceActionTimeout {
-			timeout = 60000 // 10 minutes
+		if timeout, ok := manifestTimeout(parent, parent.Instantiate(res.Path), res.Service()); ok {
+			return act.With(actions.WithServiceTimeout(timeout)), nil
 		}
-		return actions.Action{
-			Todo:   a,
-			Parent: parent.InstanceName(),
-			Target: parent.InstantiateResource(res),
-		}.With(actions.WithServiceTimeout(timeout)), nil
+		return act.With(actions.WithServiceMinTimeout(podMinTimeout)), nil
 	}
 	unitfile := parser.NewUnitFile()
 	err := unitfile.Parse(res.Content)
@@ -810,37 +809,25 @@ func resourceActionWithMetadata(res components.Resource, parent *components.Comp
 		return actions.Action{}, fmt.Errorf("invalid container quadlet: %v", res)
 	}
 	if strings.HasSuffix(imageName, ".image") || strings.HasSuffix(imageName, ".build") {
-		timeout := getResTimeout(parent, res)
-		sm, err := parent.ServiceManifests.Get(imageName)
-		if err != nil && !errors.Is(err, components.ErrServiceManifestNotFound) {
-			return actions.Action{}, fmt.Errorf("can't get service config for resource %v: %w", imageName, err)
+		names := []string{imageName}
+		if image, err := parent.Resources.Get(imageName); err == nil {
+			names = append(names, image.Service())
 		}
-		if err == nil {
-			timeout += sm.Timeout
+		if timeout, ok := manifestTimeout(parent, names...); ok {
+			return act.With(actions.WithServiceMinTimeout(timeout)), nil
 		}
-		return actions.Action{
-			Todo:   a,
-			Parent: parent.InstanceName(),
-			Target: parent.InstantiateResource(res),
-		}.With(actions.WithServiceTimeout(timeout)), nil
 	}
-	return actions.Action{
-		Todo:   a,
-		Parent: parent.InstanceName(),
-		Target: parent.InstantiateResource(res),
-	}, nil
+	return act, nil
 }
 
-func getServiceManifest(parent *components.Component, res components.Resource) (manifests.ServiceManifest, bool) {
-	sm, err := parent.ServiceManifests.Get(parent.Instantiate(res.Path))
-	return sm, err == nil
-}
-
-func getResTimeout(parent *components.Component, res components.Resource) int {
-	if sm, ok := getServiceManifest(parent, res); ok && sm.Timeout != 0 {
-		return sm.Timeout
+// manifestTimeout returns the first timeout set by a service manifest under one of the names
+func manifestTimeout(parent *components.Component, names ...string) (int, bool) {
+	for _, name := range names {
+		if sm, err := parent.ServiceManifests.Get(name); err == nil && sm.Timeout != 0 {
+			return sm.Timeout, true
+		}
 	}
-	return DefaultServiceActionTimeout
+	return 0, false
 }
 
 func generateQuadletEnsurements(ctx context.Context, mgr HostStateManager, comp, newComp *components.Component) ([]actions.Action, error) {

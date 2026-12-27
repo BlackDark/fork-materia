@@ -99,10 +99,7 @@ func (e *Executor) modifyService(ctx context.Context, command actions.Action) er
 	if !res.IsQuadlet() && (res.Kind != components.ResourceTypeUnit && res.Kind != components.ResourceTypeHost) {
 		return fmt.Errorf("tried to modify resource %v as a service", res)
 	}
-	timeout := e.defaultTimeout
-	if command.Metadata != nil && command.Metadata.ServiceTimeout != nil {
-		timeout = *command.Metadata.ServiceTimeout
-	}
+	timeout := command.EffectiveTimeout(e.defaultTimeout)
 	if err := res.Validate(); err != nil {
 		return fmt.Errorf("invalid resource when modifying service: %w", err)
 	}
@@ -140,10 +137,7 @@ func (e *Executor) waitService(ctx context.Context, command actions.Action) erro
 		return fmt.Errorf("tried to wait on resource %v as a service", res)
 	}
 
-	timeout := e.defaultTimeout
-	if setTimeout, ok := command.GetServiceTimeout(); ok {
-		timeout = setTimeout
-	}
+	timeout := command.EffectiveTimeout(e.defaultTimeout)
 
 	if err := res.Validate(); err != nil {
 		return fmt.Errorf("invalid resource when modifying service: %w", err)
