@@ -9,6 +9,7 @@ import (
 
 	"github.com/sergi/go-diff/diffmatchpatch"
 	"primamateria.systems/materia/pkg/actions"
+	"primamateria.systems/materia/pkg/components"
 )
 
 // Fingerprint identifies what the plan writes or removes for a component, empty if it changes nothing
@@ -19,7 +20,12 @@ func (p *Plan) Fingerprint(component string) string {
 		if a.Todo.IsServiceAction() {
 			continue
 		}
-		changes = append(changes, fmt.Sprintf("%v %q %q", a.Todo, a.Target.Path, dmp.DiffText2(a.DiffContent)))
+		content := dmp.DiffText2(a.DiffContent)
+		// secrets carry no diff, so a new value would go unnoticed
+		if a.Target.Kind == components.ResourceTypePodmanSecret {
+			content = fmt.Sprintf("%x", sha256.Sum256([]byte(a.Target.Content)))
+		}
+		changes = append(changes, fmt.Sprintf("%v %q %q", a.Todo, a.Target.Path, content))
 	}
 	if len(changes) == 0 {
 		return ""
