@@ -55,15 +55,20 @@ func TestLockConfig_Validate(t *testing.T) {
 }
 
 func TestSetupDirectories_CreatesLockDir(t *testing.T) {
-	tmp := t.TempDir()
-	c := &MateriaConfig{
-		MateriaDir: filepath.Join(tmp, "data"),
-		OutputDir:  filepath.Join(tmp, "output"),
-		SourceDir:  filepath.Join(tmp, "source"),
-		RemoteDir:  filepath.Join(tmp, "remote"),
-		RunDir:     filepath.Join(tmp, "run"),
-		LockConfig: LockConfig{Type: "file", LockDir: filepath.Join(tmp, "locks")},
+	// the source cache is file locked whatever the run lock type is
+	for _, lockType := range []string{"file", "dbus", "none"} {
+		t.Run(lockType, func(t *testing.T) {
+			tmp := t.TempDir()
+			c := &MateriaConfig{
+				MateriaDir: filepath.Join(tmp, "data"),
+				OutputDir:  filepath.Join(tmp, "output"),
+				SourceDir:  filepath.Join(tmp, "source"),
+				RemoteDir:  filepath.Join(tmp, "remote"),
+				RunDir:     filepath.Join(tmp, "run"),
+				LockConfig: LockConfig{Type: lockType, LockDir: filepath.Join(tmp, "locks")},
+			}
+			require.NoError(t, SetupDirectories(c))
+			require.DirExists(t, c.LockConfig.LockDir)
+		})
 	}
-	require.NoError(t, SetupDirectories(c))
-	require.DirExists(t, c.LockConfig.LockDir)
 }

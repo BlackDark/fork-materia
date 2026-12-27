@@ -18,6 +18,7 @@ type SourceManager interface {
 	// Rollback moves every source back to its last applied revision, keyed like Report.
 	// Sources without one go back to where they were before the last sync.
 	Rollback(ctx context.Context, applied map[string]string) error
+	CleanAll(context.Context) error
 }
 
 type SourceSyncReport struct {
