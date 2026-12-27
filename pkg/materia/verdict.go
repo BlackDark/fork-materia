@@ -15,6 +15,17 @@ type verdict struct {
 	rollback error
 }
 
+// history is what earlier runs left behind about the services
+type history struct {
+	failedBefore map[string]bool
+	// unapplied services have files that no applied revision contains
+	unapplied map[string]bool
+	// outstanding is set if any action is still pending
+	outstanding bool
+	// behind reports whether the sources are at another revision than the applied one
+	behind func() bool
+}
+
 type serviceFailure struct {
 	service, component string
 	// unhealthy is set for the failures a rollback is for
@@ -23,7 +34,7 @@ type serviceFailure struct {
 
 // judge sorts the failures by whether this run changed the component they are in. A rollback can't fix
 // a component it doesn't change, and would take the successful changes of the others with it.
-func judge(p *plan.Plan, err error, failedBefore map[string]bool, outstanding bool) verdict {
+func judge(p *plan.Plan, err error, past history) verdict {
 	components := make(map[string]string)
 	for _, step := range p.Steps() {
 		if step.Todo.IsServiceAction() {
@@ -37,13 +48,17 @@ func judge(p *plan.Plan, err error, failedBefore map[string]bool, outstanding bo
 			changed[step.Parent] = true
 		}
 	}
-	result := verdict{applied: !fatal && (len(changed) > 0 || err == nil && !p.Deferred() && !outstanding)}
+	result := verdict{applied: !fatal && (len(changed) > 0 || err == nil && !p.Deferred() && !past.outstanding)}
 	for _, f := range failures {
 		if changed[f.component] {
 			result.applied = false
 		}
+		if f.unhealthy == nil {
+			continue
+		}
 		// without any change, a failure seen for the first time may stem from an interrupted update
-		if f.unhealthy != nil && (changed[f.component] || len(changed) == 0 && !failedBefore[f.service]) {
+		firstSeen := len(changed) == 0 && !past.failedBefore[f.service]
+		if changed[f.component] || firstSeen || past.unapplied[f.service] && past.behind() {
 			result.rollback = f.unhealthy
 		}
 	}

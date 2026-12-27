@@ -62,6 +62,23 @@ func (s *pendingServices) list() []plan.PendingService {
 	return result
 }
 
+// unapplied returns the services whose files are not part of an applied revision
+func (s *pendingServices) unapplied() map[string]bool {
+	result := make(map[string]bool)
+	for service, entry := range s.entries {
+		result[service] = entry.Unapplied
+	}
+	return result
+}
+
+func (s *pendingServices) markApplied(ctx context.Context) {
+	for service, entry := range s.entries {
+		entry.Unapplied = false
+		s.entries[service] = entry
+	}
+	s.update(ctx)
+}
+
 // failed returns the services whose action has already failed
 func (s *pendingServices) failed() map[string]bool {
 	result := make(map[string]bool)
@@ -198,6 +215,7 @@ func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pen
 			previous, known := pending.entries[record.Service]
 			record.Unverified = previous.Unverified
 			record.Content = p.Fingerprint(record.Component)
+			record.Unapplied = previous.Unapplied || record.Content != ""
 			// a change to the component is a new attempt at it
 			if record.Content == "" || record.Content == previous.Content {
 				record.Content = previous.Content

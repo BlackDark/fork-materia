@@ -27,6 +27,8 @@ type PendingService struct {
 	Content string `toml:"content,omitempty"`
 	// BlocksComponent is set when the files of the component wait for this service's image
 	BlocksComponent bool `toml:"blocks_component,omitempty"`
+	// Unapplied is set while the files written for the action are not part of an applied revision
+	Unapplied bool `toml:"unapplied,omitempty"`
 	// Unverified is set from the moment a start is attempted until the service has stayed up
 	Unverified bool `toml:"unverified,omitempty"`
 }
