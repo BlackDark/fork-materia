@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -145,15 +147,35 @@ func (s *SourceManager) Rollback(ctx context.Context, applied map[string]string)
 			return fmt.Errorf("unsupported source type: %v", src.Source)
 		}
 	}
-	for i, src := range s.sources {
+	before := make(map[string]string)
+	for _, src := range s.sources {
 		if src.Report == nil {
 			return fmt.Errorf("no report for %v", src.Source)
 		}
-		old, current := src.Report.OldRevision, src.Report.NewRevision
-		target := cmp.Or(applied[src.key()], old)
-		if target == "" {
-			if src.Primary {
-				return errors.New("primary source has no previous revision")
+		before[src.key()] = src.Report.OldRevision
+	}
+	for i, src := range s.sources {
+		if src.Primary {
+			if err := s.rollbackSource(ctx, i, applied[src.key()], before[src.key()]); err != nil {
+				return err
+			}
+		}
+	}
+	// the revision rolled back to can have other remotes than the one rolled back from
+	reloaded, err := s.reloadRemotes(ctx)
+	if err != nil {
+		return fmt.Errorf("unable to load the remotes of the rolled back revision: %w", err)
+	}
+	for i := 0; i < len(s.sources); i++ {
+		src := s.sources[i]
+		if src.Primary {
+			continue
+		}
+		old := before[src.key()]
+		if applied[src.key()] == "" && old == "" {
+			// reloaded remotes are the ones the rolled back revision has
+			if reloaded {
+				continue
 			}
 			// the remote was added by this sync
 			if err := src.Clean(); err != nil {
@@ -161,26 +183,48 @@ func (s *SourceManager) Rollback(ctx context.Context, applied map[string]string)
 			}
 			continue
 		}
-		if target == current {
-			if src.Primary {
-				return errors.New("primary source previous revision is same as current")
-			}
-			continue
+		if err := s.rollbackSource(ctx, i, applied[src.key()], old); err != nil {
+			return err
 		}
-
-		log.Info("rolling back", "source", src.Source, "rollback_revision", target)
-		report, err := s.syncRevision(ctx, src, target)
-		if err != nil && old != "" && old != target && old != current {
-			log.Warn("last applied revision is unavailable, using the one from before the sync", "source", src.Source, "rollback_revision", old, "error", err)
-			report, err = s.syncRevision(ctx, src, old)
-		}
-		if err != nil {
-			return fmt.Errorf("unable to rollback %v: %w", src.Source, err)
-		}
-		src.Report = report
-		s.sources[i] = src
 	}
 	return nil
+}
+
+// rollbackSource moves a source to its applied revision, or else to the one from before the sync
+func (s *SourceManager) rollbackSource(ctx context.Context, i int, applied, old string) error {
+	src := s.sources[i]
+	current := src.Report.NewRevision
+	target := cmp.Or(applied, old)
+	if target == "" {
+		return errors.New("primary source has no previous revision")
+	}
+	if target == current {
+		if src.Primary {
+			return errors.New("primary source previous revision is same as current")
+		}
+		return nil
+	}
+
+	log.Info("rolling back", "source", src.Source, "rollback_revision", target)
+	report, err := s.syncRevision(ctx, src, target)
+	if err != nil && old != "" && old != target && old != current {
+		log.Warn("last applied revision is unavailable, using the one from before the sync", "source", src.Source, "rollback_revision", old, "error", err)
+		report, err = s.syncRevision(ctx, src, old)
+	}
+	if err != nil {
+		return fmt.Errorf("unable to rollback %v: %w", src.Source, err)
+	}
+	src.Report = report
+	s.sources[i] = src
+	return nil
+}
+
+// reloadRemotes reports whether there was a manifest to take the remotes from
+func (s *SourceManager) reloadRemotes(ctx context.Context) (bool, error) {
+	if _, err := os.Stat(s.sourceRoot(manifests.MateriaManifestFile)); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return true, s.loadRemotes(ctx, manifests.MateriaManifestFile)
 }
 
 func (s *SourceManager) syncRevision(ctx context.Context, src sourcePlan, revision string) (*source.SyncReport, error) {
@@ -214,6 +258,11 @@ func (s *SourceManager) LoadRemotes(ctx context.Context, filename string) error 
 		uerr := s.lock.Unlock()
 		err = errors.Join(err, uerr)
 	}()
+	return s.loadRemotes(ctx, filename)
+}
+
+// loadRemotes expects the source lock to be held
+func (s *SourceManager) loadRemotes(ctx context.Context, filename string) error {
 	man, err := manifests.LoadMateriaManifest(s.sourceRoot(filename))
 	if err != nil {
 		return err

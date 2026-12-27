@@ -14,7 +14,7 @@ func RunSync(ctx context.Context, m *materia.Materia, opts *source.SyncOpts) err
 	if err := m.Sync(ctx, opts, m.Config.NoSync); err != nil {
 		return err
 	}
-	return m.ApplyHold(ctx)
+	return m.ApplyHold(ctx, opts)
 }
 
 func SyncCmd(ctx context.Context, k *koanf.Koanf) error {
