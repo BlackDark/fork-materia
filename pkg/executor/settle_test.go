@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"primamateria.systems/materia/pkg/actions"
 	"primamateria.systems/materia/pkg/components"
+	"primamateria.systems/materia/pkg/containers"
 	"primamateria.systems/materia/pkg/mocks"
 	"primamateria.systems/materia/pkg/plan"
 	"primamateria.systems/materia/pkg/services"
@@ -133,4 +135,23 @@ func TestExecute_InterruptedWhileSettling(t *testing.T) {
 	_, err := e.Execute(ctx, servicePlan(t, actions.ActionRestart, nil, "a.service"))
 
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestExecute_FailingCleanupDoesNotSkipTheSettleCheck(t *testing.T) {
+	p := servicePlan(t, actions.ActionRestart, nil, "a.service")
+	require.NoError(t, p.Add(actions.Action{
+		Todo:   actions.ActionCleanup,
+		Parent: "hello",
+		Target: components.Resource{Path: "a.network", HostObject: "systemd-a", Parent: "hello", Kind: components.ResourceTypeNetwork},
+	}))
+	hm := unitHost(t, services.Service{State: services.StateActive}, services.Service{State: services.StateInactive})
+	inUse := errors.New("network is in use")
+	hm.EXPECT().GetNetwork(mock.Anything, "systemd-a").Return(&containers.Network{Name: "systemd-a"}, nil)
+	hm.EXPECT().RemoveNetwork(mock.Anything, mock.Anything).Return(inUse)
+
+	_, err := (&Executor{host: hm, settle: testSettle}).Execute(context.Background(), p)
+
+	require.ErrorIs(t, err, inUse)
+	var unhealthy *ServiceUnhealthyError
+	require.ErrorAs(t, err, &unhealthy)
 }

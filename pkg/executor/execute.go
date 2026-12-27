@@ -72,8 +72,14 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	watched := make(map[string]settleWatch)
 	var lastServiceAction time.Time
 	e.recovered = make(map[string]bool)
+	// cleanups come last and wait until the services have been checked, so that a failing one can't skip that
+	all := plan.Steps()
+	cut := len(all)
+	for cut > 0 && all[cut-1].Todo == actions.ActionCleanup {
+		cut--
+	}
 	// Execute actions
-	for _, v := range plan.Steps() {
+	for _, v := range all[:cut] {
 		// files and volumes must not change underneath a service that didn't stop
 		if stopFailed && !isServiceStep(v) {
 			break
@@ -165,10 +171,37 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 		steps++
 	}
 
+	interrupted := ctx.Err() != nil
+	if err := e.checkServices(ctx, watched, lastServiceAction, lastAction, expectedServices); err != nil {
+		failures = append(failures, err)
+	}
+	if stopFailed || interrupted {
+		return steps, errors.Join(failures...)
+	}
+	// a removal isn't planned again, so it also happens if the checks were interrupted
+	cleanupCtx := context.WithoutCancel(ctx)
+	for _, v := range all[cut:] {
+		if e.Verbose {
+			log.Infof("%v. %v", steps+1, v.Pretty())
+		}
+		if e.OnStep != nil {
+			e.OnStep(steps, plan.Size(), v)
+		}
+		if err := e.executeAction(cleanupCtx, v); err != nil {
+			return steps, errors.Join(append(failures, err)...)
+		}
+		steps++
+	}
+	return steps, errors.Join(failures...)
+}
+
+// checkServices verifies that the services ended up as the actions intended
+func (e *Executor) checkServices(ctx context.Context, watched map[string]settleWatch, lastServiceAction time.Time, lastAction map[string]actions.Action, expectedServices services.ServicesSlice) error {
+	var failures []error
 	if len(watched) > 0 {
 		failed, err := e.unsettled(ctx, watched, lastServiceAction)
 		if err != nil {
-			return steps, errors.Join(append(failures, err)...)
+			return errors.Join(append(failures, err)...)
 		}
 		for _, name := range slices.Sorted(maps.Keys(watched)) {
 			action := watched[name].action
@@ -198,7 +231,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 				// nothing to do if the service is fully gone
 				continue
 			}
-			return steps, errors.Join(append(failures, fmt.Errorf("unable to get service %v for final check: %w", k, err))...)
+			return errors.Join(append(failures, fmt.Errorf("unable to get service %v for final check: %w", k, err))...)
 		}
 
 		finalState := services.StateUnknown
@@ -210,7 +243,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			finalState = services.StateInactive
 		case actions.ActionEnable, actions.ActionDisable:
 		default:
-			return steps, errors.Join(append(failures, fmt.Errorf("unknown service action state: %v", v))...)
+			return errors.Join(append(failures, fmt.Errorf("unknown service action state: %v", v))...)
 		}
 		if finalState != services.StateUnknown && finalState != services.StateInternalWildcard {
 			expectedServices[serv.Name] = finalState
@@ -280,7 +313,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			Actual:   finalState.finalServices,
 		})
 	}
-	return steps, errors.Join(failures...)
+	return errors.Join(failures...)
 }
 
 func (e *Executor) executeAction(ctx context.Context, v actions.Action) error {
