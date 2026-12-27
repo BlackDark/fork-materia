@@ -33,6 +33,8 @@ type Service struct {
 	Type    string
 	Enabled ServiceEnableState
 	Restart string
+	// ActiveSince is when the unit last became active, zero if it never did
+	ActiveSince time.Time
 }
 
 func (s Service) Started() bool {
@@ -55,6 +57,9 @@ func (s *Service) fillFromProperties(props map[string]any) error {
 	jobType, ok := props["Type"].(string)
 	if !ok {
 		jobType = "non-existent"
+	}
+	if usec, ok := props["ActiveEnterTimestamp"].(uint64); ok && usec > 0 {
+		s.ActiveSince = time.UnixMicro(int64(usec))
 	}
 	s.State = NewServiceState(jobState)
 	s.Type = jobType

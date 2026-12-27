@@ -42,6 +42,13 @@ func (m *Materia) Execute(ctx context.Context, aplan *plan.Plan) (ExecutionRepor
 	}()
 
 	startTime := time.Now()
+	pending, err := m.recordPendingServices(ctx, aplan)
+	if err != nil {
+		return ExecutionReport{Timestamp: startTime, TotalSteps: aplan.Size(), Error: err}, err
+	}
+	m.Executor.Tracker = pending
+	defer func() { m.Executor.Tracker = nil }()
+
 	steps, err := m.Executor.Execute(ctx, aplan)
 	report := ExecutionReport{
 		Timestamp:      startTime,
@@ -54,6 +61,10 @@ func (m *Materia) Execute(ctx context.Context, aplan *plan.Plan) (ExecutionRepor
 		rollbackErr = &NeedRollbackTypeError{aErr}
 	}
 	if aErr, ok := errors.AsType[*executor.FinalStateUnhealthyError](err); ok {
+		rollbackErr = &NeedRollbackTypeError{aErr}
+	}
+	// an image that can't be pulled would have left the service unhealthy
+	if aErr, ok := errors.AsType[*executor.ImagePullError](err); ok {
 		rollbackErr = &NeedRollbackTypeError{aErr}
 	}
 	if m.Rollback && rollbackErr != nil {

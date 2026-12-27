@@ -1,0 +1,140 @@
+package materia
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"charm.land/log/v2"
+	"github.com/BurntSushi/toml"
+	"primamateria.systems/materia/pkg/actions"
+	"primamateria.systems/materia/pkg/plan"
+	"primamateria.systems/materia/pkg/planner"
+)
+
+const pendingServicesFile = "pending-services.toml"
+
+// pendingServices keeps the unfinished service actions on disk, keyed by service
+type pendingServices struct {
+	m       *Materia
+	entries map[string]plan.PendingService
+}
+
+type pendingDocument struct {
+	Services []plan.PendingService `toml:"services"`
+}
+
+// loadPendingServices never fails on a damaged file, that would block every later update
+func (m *Materia) loadPendingServices(ctx context.Context) (*pendingServices, error) {
+	result := &pendingServices{m: m, entries: make(map[string]plan.PendingService)}
+	exists, err := m.Output.Exists(ctx, pendingServicesFile)
+	if err != nil || !exists {
+		return result, err
+	}
+	data, err := m.Output.Get(ctx, pendingServicesFile)
+	if err != nil {
+		return nil, err
+	}
+	var doc pendingDocument
+	if _, err := toml.Decode(string(data), &doc); err != nil {
+		log.Warn("ignoring corrupt pending service actions, check that all services run their current version", "file", pendingServicesFile, "error", err)
+		return result, nil
+	}
+	for _, entry := range doc.Services {
+		result.entries[entry.Service] = entry
+	}
+	return result, nil
+}
+
+func (s *pendingServices) list() []plan.PendingService {
+	result := make([]plan.PendingService, 0, len(s.entries))
+	for _, service := range slices.Sorted(maps.Keys(s.entries)) {
+		result = append(result, s.entries[service])
+	}
+	return result
+}
+
+func (s *pendingServices) save(ctx context.Context) error {
+	if len(s.entries) == 0 {
+		return s.m.Output.Remove(ctx, pendingServicesFile)
+	}
+	content := bytes.NewBuffer([]byte{})
+	if err := toml.NewEncoder(content).Encode(pendingDocument{s.list()}); err != nil {
+		return err
+	}
+	return s.m.Output.Install(ctx, pendingServicesFile, content.Bytes())
+}
+
+// update saves after execution started, where a failed write only costs a repeated action
+func (s *pendingServices) update(ctx context.Context) {
+	if err := s.save(context.WithoutCancel(ctx)); err != nil {
+		log.Warn("unable to save pending service actions", "error", err)
+	}
+}
+
+func (s *pendingServices) ServiceAttempted(ctx context.Context, a actions.Action) {
+	record, ok := planner.PendingFromAction(a)
+	if !ok {
+		return
+	}
+	entry, ok := s.entries[record.Service]
+	if ok && entry.Action == record.Action {
+		entry.AttemptedAt = time.Now()
+		s.entries[record.Service] = entry
+		s.update(ctx)
+	}
+}
+
+func (s *pendingServices) ServiceSucceeded(ctx context.Context, a actions.Action) {
+	record, ok := planner.PendingFromAction(a)
+	if !ok {
+		return
+	}
+	// a stop that precedes a restart or start of the same service leaves that one pending
+	if entry, ok := s.entries[record.Service]; ok && entry.Action == record.Action {
+		delete(s.entries, record.Service)
+		s.update(ctx)
+	}
+}
+
+// recordPendingServices persists what the plan is going to do to services before any of it happens
+func (m *Materia) recordPendingServices(ctx context.Context, p *plan.Plan) (*pendingServices, error) {
+	pending, err := m.loadPendingServices(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load pending service actions: %w", err)
+	}
+	changed := false
+	for _, service := range p.Settled() {
+		if _, ok := pending.entries[service]; ok {
+			delete(pending.entries, service)
+			changed = true
+		}
+	}
+	for _, step := range p.Steps() {
+		if record, ok := planner.PendingFromAction(step); ok {
+			// the last action of a service is the one that has to happen
+			pending.entries[record.Service] = record
+			changed = true
+		}
+	}
+	if !changed {
+		return pending, nil
+	}
+	if err := pending.save(ctx); err != nil {
+		return nil, fmt.Errorf("unable to save pending service actions: %w", err)
+	}
+	return pending, nil
+}
+
+// SettlePendingServices drops pending entries an empty plan found obsolete, as such a plan is never executed
+func (m *Materia) SettlePendingServices(ctx context.Context, p *plan.Plan) error {
+	if err := m.lock(ctx); err != nil {
+		return err
+	}
+	defer m.unlock()
+	_, err := m.recordPendingServices(ctx, p)
+	return err
+}

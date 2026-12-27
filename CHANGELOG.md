@@ -15,6 +15,7 @@ Best effort list of major changes and bugfixes
   - `Stopped=true|false` -> use `State = "lazy"` or `State = "inert"`. The former allows materia to still trigger the service. The latter blocks materia from touching it at all.
 
 ## Upcoming
+- fix: `update` retries service actions that failed or never ran, one failed service no longer stops the others, and images are pulled before services are restarted
 - feat: redacted source config now prints as part of `materia config`
 - feat: fixed file based locking, enable file based locking by default, better lock config.
     - `lock.type` = `file|dbus|none`: lock type to use. If left blank, defaults to file

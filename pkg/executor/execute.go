@@ -9,7 +9,6 @@ import (
 
 	"charm.land/log/v2"
 	"primamateria.systems/materia/pkg/actions"
-	"primamateria.systems/materia/pkg/components"
 	"primamateria.systems/materia/pkg/plan"
 	"primamateria.systems/materia/pkg/services"
 )
@@ -33,6 +32,8 @@ type Executor struct {
 	ExecutorConfig
 	// OnStep is called before every step, if set. done is the number of steps already completed.
 	OnStep func(done, total int, next actions.Action)
+	// Tracker is told about service actions, if set
+	Tracker ServiceTracker
 
 	host                 Host
 	defaultTimeout       int
@@ -56,20 +57,53 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	lastAction := make(map[string]actions.Action)
 	expectedServices := make(services.ServicesSlice)
 	steps := 0
+	pullErrors := e.pullImages(ctx, plan)
+	if err := stopsFailedPull(plan, pullErrors); err != nil {
+		return 0, err
+	}
+	// a failed service action doesn't keep the others from running, so they are collected
+	var failures []error
+	stopFailed := false
 	// Execute actions
 	for _, v := range plan.Steps() {
+		// files and volumes must not change underneath a service that didn't stop
+		if stopFailed && !isServiceStep(v) {
+			break
+		}
 		if e.Verbose {
 			log.Infof("%v. %v", steps+1, v.Pretty())
 		}
 		if e.OnStep != nil {
 			e.OnStep(steps, plan.Size(), v)
 		}
-		err := e.executeAction(ctx, v)
+		var err error
+		if startsContainers(v) {
+			err = pullErrors[v.Target.Service()]
+		}
+		if err == nil {
+			if e.Tracker != nil && isServiceStep(v) {
+				e.Tracker.ServiceAttempted(ctx, v)
+			}
+			err = e.executeAction(ctx, v)
+		}
 		if err != nil {
-			return steps, err
+			if !isServiceStep(v) {
+				return steps, errors.Join(append(failures, err)...)
+			}
+			log.Warn("service action failed", "service", v.Target.Service(), "action", v.Todo, "error", err)
+			failures = append(failures, &ServiceActionError{Service: v.Target.Service(), Action: v.Todo, Err: err})
+			delete(lastAction, v.Target.Service())
+			stopFailed = stopFailed || v.Todo == actions.ActionStop
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		if e.Tracker != nil && isServiceStep(v) {
+			e.Tracker.ServiceSucceeded(ctx, v)
 		}
 
-		if v.Todo.IsServiceAction() && v.Target.Kind != components.ResourceTypeHost {
+		if isServiceStep(v) {
 			if v.Todo == actions.ActionEnable || v.Todo == actions.ActionDisable {
 				steps++
 				continue
@@ -94,7 +128,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 				// nothing to do if the service is fully gone
 				continue
 			}
-			return steps, fmt.Errorf("unable to get service %v for final check: %w", k, err)
+			return steps, errors.Join(append(failures, fmt.Errorf("unable to get service %v for final check: %w", k, err))...)
 		}
 
 		finalState := services.StateUnknown
@@ -109,7 +143,7 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 			finalState = services.StateInactive
 		case actions.ActionEnable, actions.ActionDisable:
 		default:
-			return steps, fmt.Errorf("unknown service action state: %v", v)
+			return steps, errors.Join(append(failures, fmt.Errorf("unknown service action state: %v", v))...)
 		}
 		if finalState != services.StateUnknown && finalState != services.StateInternalWildcard {
 			expectedServices[serv.Name] = finalState
@@ -174,12 +208,12 @@ func (e *Executor) Execute(ctx context.Context, plan *plan.Plan) (int, error) {
 	}
 	servWG.Wait()
 	if finalState.badState {
-		return steps, &FinalStateUnhealthyError{
+		failures = append(failures, &FinalStateUnhealthyError{
 			Expected: expectedServices,
 			Actual:   finalState.finalServices,
-		}
+		})
 	}
-	return steps, nil
+	return steps, errors.Join(failures...)
 }
 
 func (e *Executor) executeAction(ctx context.Context, v actions.Action) error {

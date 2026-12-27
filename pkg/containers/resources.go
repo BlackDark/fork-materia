@@ -35,6 +35,13 @@ type Image struct {
 	ID    string   `json:"ID"`
 }
 
+type ImagePull struct {
+	Image         string
+	Policy        string // podman pull policy: always, missing, never or newer
+	AuthFile      string
+	SkipTLSVerify bool
+}
+
 type Network struct {
 	Name       string
 	Containers []NetworkContainer

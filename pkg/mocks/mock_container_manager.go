@@ -833,6 +833,63 @@ func (_c *MockContainerManager_ListVolumes_Call) RunAndReturn(run func(context1 
 	return _c
 }
 
+// PullImage provides a mock function for the type MockContainerManager
+func (_mock *MockContainerManager) PullImage(context1 context.Context, imagePull containers.ImagePull) error {
+	ret := _mock.Called(context1, imagePull)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PullImage")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, containers.ImagePull) error); ok {
+		r0 = returnFunc(context1, imagePull)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockContainerManager_PullImage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PullImage'
+type MockContainerManager_PullImage_Call struct {
+	*mock.Call
+}
+
+// PullImage is a helper method to define mock.On call
+//   - context1 context.Context
+//   - imagePull containers.ImagePull
+func (_e *MockContainerManager_Expecter) PullImage(context1 any, imagePull any) *MockContainerManager_PullImage_Call {
+	return &MockContainerManager_PullImage_Call{Call: _e.mock.On("PullImage", context1, imagePull)}
+}
+
+func (_c *MockContainerManager_PullImage_Call) Run(run func(context1 context.Context, imagePull containers.ImagePull)) *MockContainerManager_PullImage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 containers.ImagePull
+		if args[1] != nil {
+			arg1 = args[1].(containers.ImagePull)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockContainerManager_PullImage_Call) Return(err error) *MockContainerManager_PullImage_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockContainerManager_PullImage_Call) RunAndReturn(run func(context1 context.Context, imagePull containers.ImagePull) error) *MockContainerManager_PullImage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RemoveImage provides a mock function for the type MockContainerManager
 func (_mock *MockContainerManager) RemoveImage(context1 context.Context, s string) error {
 	ret := _mock.Called(context1, s)

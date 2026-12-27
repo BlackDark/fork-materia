@@ -22,6 +22,7 @@ type ContainerManager interface {
 	RemoveSecret(context.Context, string) error
 
 	RemoveImage(context.Context, string) error
+	PullImage(context.Context, containers.ImagePull) error
 }
 
 type Host interface {

@@ -1,0 +1,41 @@
+package plan
+
+import (
+	"time"
+
+	"primamateria.systems/materia/pkg/containers"
+)
+
+// PendingService is a service action that was planned but has not succeeded yet
+type PendingService struct {
+	Service    string `toml:"service"`
+	Action     string `toml:"action"`
+	Component  string `toml:"component"`
+	Resource   string `toml:"resource"`
+	HostObject string `toml:"host_object,omitempty"`
+	Timeout    int    `toml:"timeout,omitempty"`
+	UntilState string `toml:"until_state,omitempty"`
+	// AttemptedAt is when the action was last handed to systemd, zero if it never was
+	AttemptedAt time.Time `toml:"attempted_at"`
+}
+
+// Settle marks a pending action of the service as no longer needed
+func (p *Plan) Settle(service string) {
+	p.settled = append(p.settled, service)
+}
+
+func (p *Plan) Settled() []string {
+	return p.settled
+}
+
+// AddImagePull records an image that has to be present before the service is (re)started
+func (p *Plan) AddImagePull(service string, pull containers.ImagePull) {
+	if p.pulls == nil {
+		p.pulls = make(map[string][]containers.ImagePull)
+	}
+	p.pulls[service] = append(p.pulls[service], pull)
+}
+
+func (p *Plan) ImagePulls(service string) []containers.ImagePull {
+	return p.pulls[service]
+}

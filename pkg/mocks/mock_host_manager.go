@@ -1717,6 +1717,63 @@ func (_c *MockHostManager_ListVolumes_Call) RunAndReturn(run func(context1 conte
 	return _c
 }
 
+// PullImage provides a mock function for the type MockHostManager
+func (_mock *MockHostManager) PullImage(context1 context.Context, imagePull containers.ImagePull) error {
+	ret := _mock.Called(context1, imagePull)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PullImage")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, containers.ImagePull) error); ok {
+		r0 = returnFunc(context1, imagePull)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockHostManager_PullImage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PullImage'
+type MockHostManager_PullImage_Call struct {
+	*mock.Call
+}
+
+// PullImage is a helper method to define mock.On call
+//   - context1 context.Context
+//   - imagePull containers.ImagePull
+func (_e *MockHostManager_Expecter) PullImage(context1 any, imagePull any) *MockHostManager_PullImage_Call {
+	return &MockHostManager_PullImage_Call{Call: _e.mock.On("PullImage", context1, imagePull)}
+}
+
+func (_c *MockHostManager_PullImage_Call) Run(run func(context1 context.Context, imagePull containers.ImagePull)) *MockHostManager_PullImage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 containers.ImagePull
+		if args[1] != nil {
+			arg1 = args[1].(containers.ImagePull)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockHostManager_PullImage_Call) Return(err error) *MockHostManager_PullImage_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockHostManager_PullImage_Call) RunAndReturn(run func(context1 context.Context, imagePull containers.ImagePull) error) *MockHostManager_PullImage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // PurgeComponent provides a mock function for the type MockHostManager
 func (_mock *MockHostManager) PurgeComponent(component *components.Component) error {
 	ret := _mock.Called(component)
